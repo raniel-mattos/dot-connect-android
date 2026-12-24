@@ -17,7 +17,7 @@ Aplicativo Android independente para explorar compartilhamento de tela com conse
 - Java nativo, Android SDK API 33 (minSdk 26), sem bibliotecas de runtime externas.
 - MediaProjection, serviço em primeiro plano (foreground service), notificação de sessão e callback de encerramento.
 - Manifesto restrito, sem INTERNET, AccessibilityService ou acesso a arquivos; sem autorização automática.
-- Build reproduzível por ferramentas oficiais Android SDK (aapt2, D8, zipalign e apksigner), assinatura de teste gerada localmente.
+- Processo de compilação documentado por ferramentas oficiais Android SDK (aapt2, D8, zipalign e apksigner), assinatura de teste gerada localmente.
 
 A arquitetura futura com pareamento autenticado e rede privada está descrita em [docs/ARQUITETURA_FUTURA.md](docs/ARQUITETURA_FUTURA.md). O desenho de integração assistida está em [docs/INTEGRACAO_ASSISTIDA.md](docs/INTEGRACAO_ASSISTIDA.md). Os resultados de QA estão em [qa/RESULTS.md](qa/RESULTS.md).
 
@@ -28,16 +28,28 @@ A arquitetura futura com pareamento autenticado e rede privada está descrita em
 - Capturas ficam na RAM por até o tempo da sessão, apenas último quadro de preview, sem arquivo, backup, upload ou logging. Não há INTERNET, armazenamento, AccessibilityService, ADB, credenciais nem coleta de OTP no manifesto/app.
 - `FLAG_SECURE` na tela de controle; demais superfícies protegidas pelo Android não são capturadas. Não tente contornar as proteções.
 
-## Build
+## Compilação
 Depois de instalar Android SDK API 33 e build-tools 33.0.2, execute `./build.sh` com `ANDROID_HOME` apontando para o SDK. APK assinado com chave de teste em `build/dot-connect.apk`. Se o host tem somente Java Runtime, o script aceita `ECJ_JAR` apontando para o Eclipse ECJ 3.38.0 oficial. A detecção de provedor externo usa identificador do pacote e loja de origem declarada pelo Android; não é verificação criptográfica de assinatura do APK de terceiros. Em caso de dúvida, abra o endereço oficial em vez de confiar em instalação existente. Chave debug local não deve ser compartilhada. Não há necessidade de Android Studio/Gradle para este MVP.
 
-## Teste manual (Android 13 ou superior)
+## Roteiro de teste manual (Android 13; versões superiores não validadas)
 1. Instale o APK e abra Dot Connect: status sem sessão.
 2. Toque Iniciar, negue notificações: captura não inicia. Autorize e volte a tocar. Cancele diálogo de captura: status permanece inativo.
 3. Inicie e autorize o diálogo Android. Verifique indicador do SO e notificação. Abra uma tela pública sem dados pessoais, retorne ao Dot Connect e use o botão de preview (tela Dot Connect usa FLAG_SECURE, quadros podem ficar pretos).
 4. Toque Encerrar no app e, em outra sessão, na notificação; confirme que notificação e captura desapareceram.
 5. Inicie nova sessão, bloqueie/desligue a tela; confirme captura encerrada e que desbloqueio não reinicia. Teste também remover tarefa e revogação do Android.
 6. Verifique os atalhos ChatGPT/Gmail/Proton e QuickSupport/RustDesk, incluindo cancelamento do diálogo, fallback ao endereço oficial e encerramento da captura local antes de abrir um provedor; cada um deve abrir app/navegador externo; não há campos de login no Dot Connect.
+
+## Verificação automatizada
+
+```bash
+# Inspecionar permissões e configuração do manifesto, sem instalar o app
+python3 qa/check_static.py
+
+# Quando o APK tiver sido compilado, verificar assinatura, alinhamento e manifesto binário
+ANDROID_HOME=/caminho/do/sdk bash qa/verify_apk.sh build/dot-connect.apk
+```
+
+O workflow de análise estática executa apenas as verificações de fontes e manifesto; aprovação desse workflow não comprova compilação, instalação, conexão remota ou execução física em Android.
 
 ## Limitações
 Não há teste em aparelho/emulador nesta etapa até disponibilidade de ambiente Android. Não se garante comportamento de versões futuras do XOS. Nenhuma API de integração privada do Dot foi pressuposta. A conexão remota dependerá de arquitetura de sessão autenticada, pareamento, criptografia e controles de revogação validada separadamente.

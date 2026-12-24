@@ -1,0 +1,19 @@
+name: Verificação estática Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  manifesto-e-qa:
+    name: Manifesto e QA de fontes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obter fontes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validar permissões e estrutura
+        run: python3 qa/check_static.py
