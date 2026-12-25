@@ -327,7 +327,7 @@ class Viewer:
                         # Manual disclosure requires the owner to press the button.
                 elif event=="connected" and not s.stop_event.is_set():
                     self.clear_pairing()
-                    self.status.config(text="● Visualização ativa • sem gravação")
+                    self.status.config(text="● Conectado • aguardando vídeo")
                 elif event=="error":
                     self.last_error=detail;self.status.config(text="Falha de conexão: "+detail)
                 elif event=="ended":
@@ -356,6 +356,7 @@ class Viewer:
                     else:
                         self.photo=photo
                         self.image.config(image=self.photo)
+                        self.status.config(text="● Vídeo ativo • sem gravação")
                 except queue.Empty: pass
                 except tk.TclError:
                     self.stop()

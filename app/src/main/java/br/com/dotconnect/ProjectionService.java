@@ -61,8 +61,10 @@ public final class ProjectionService extends Service {
     private boolean receiverRegistered;
     private long basePts=-1,lastPts=-1,lastIdr,lastSyncRequest,lastAdapt,lastDropCount,lastSend;
     private int initialBitrate,nalLengthSize=4;
+    private AvcBitstream.Framing framing=AvcBitstream.Framing.UNKNOWN;
     private byte[] codecConfig;
-    private boolean adaptation=true,everIdr;
+    private boolean adaptation=true,everIdr,videoDelivered;
+    private long activatedAt;
     private final MediaCodec.BufferInfo bufferInfo=new MediaCodec.BufferInfo();
     private volatile RemoteViewer viewer;
     private final TeardownBarrier teardown=new TeardownBarrier();
@@ -90,13 +92,23 @@ public final class ProjectionService extends Service {
         VideoQueue.Unit unit=null;
         try{
             if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para envio");return;}
+            if(!videoDelivered&&SystemClock.elapsedRealtime()-activatedAt>10000){revokeFromWorker("Nenhum IDR confirmado pelo PC");return;}
             unit=VIDEO.poll(generation,SystemClock.elapsedRealtime(),permit);
             if(unit!=null){
                 if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para envio");return;}
-                long started=SystemClock.elapsedRealtime();
-                if(unit.key)connection.send(VideoTransport.CONFIG,0,unit.config,permit);
-                connection.send(unit.key?VideoTransport.KEY:VideoTransport.DELTA,unit.pts,unit.data,permit);
-                lastSend=SystemClock.elapsedRealtime();STATS.sent(unit.bytes(),started-unit.queuedAt,lastSend-started);
+                final long started=SystemClock.elapsedRealtime();
+                boolean delivered=VideoDispatch.dispatch(unit,new VideoDispatch.Clock(){public long now(){return SystemClock.elapsedRealtime();}},
+                    new VideoDispatch.Sink(){public void send(int kind,long pts,byte[] payload)throws java.io.IOException{
+                        connection.send(kind,pts,payload,permit);lastSend=SystemClock.elapsedRealtime();
+                    }},
+                    new VideoDispatch.Resync(){public void drop(){VIDEO.resync(generation,permit);}});
+                if(delivered){
+                    STATS.sent(unit.bytes(),started-unit.queuedAt,lastSend-started);
+                    if(unit.key&&!videoDelivered){
+                        videoDelivered=true;
+                        main.post(new Runnable(){public void run(){if(shareAllowed())remoteConnected=true;}});
+                    }
+                }
             }else if(SystemClock.elapsedRealtime()-lastSend>=1000){
                 connection.send(VideoTransport.HEARTBEAT,0,NO_PAYLOAD,permit);lastSend=SystemClock.elapsedRealtime();
             }
@@ -213,7 +225,7 @@ public final class ProjectionService extends Service {
             if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,filter);
             receiverRegistered=true;
             if(!GATE.activate()){endSession("Estado de sessão inválido");return;}
-            lastIdr=SystemClock.elapsedRealtime();
+            lastIdr=SystemClock.elapsedRealtime();activatedAt=lastIdr;
             if(!shareAllowed()){endSession("Sessão não autorizada para captura");return;}
             if(!captureHandler.post(drain)){endSession("Encoder não iniciou drenagem");return;}
             startTransport(viewer);
@@ -223,7 +235,10 @@ public final class ProjectionService extends Service {
     }
     private void updateConfig(byte[] bytes){
         AvcBitstream.Config parsed=AvcBitstream.parseConfig(bytes);
-        if(parsed.lengthSize!=4)nalLengthSize=parsed.lengthSize;
+        if(parsed.framing==AvcBitstream.Framing.LENGTH_PREFIXED){
+            if(framing!=AvcBitstream.Framing.UNKNOWN&&framing!=parsed.framing)throw new IllegalArgumentException("Framing AVC mudou");
+            framing=parsed.framing;nalLengthSize=parsed.lengthSize;
+        }
         byte[] merged=AvcBitstream.mergeConfig(codecConfig,parsed.bytes);
         if(codecConfig!=null)java.util.Arrays.fill(codecConfig,(byte)0);
         codecConfig=merged;java.util.Arrays.fill(parsed.bytes,(byte)0);
@@ -278,7 +293,8 @@ public final class ProjectionService extends Service {
         else revokeFromWorker("Sessão não autorizada para encoder");
     }
     private void processAccessUnit(byte[] raw,long sourcePts){
-        byte[] annex=AvcBitstream.normalize(raw,nalLengthSize);
+        AvcBitstream.AccessUnit normalized=AvcBitstream.normalize(raw,framing,nalLengthSize);
+        framing=normalized.framing;byte[] annex=normalized.bytes;
         boolean transferred=false;
         try{
             boolean key=AvcBitstream.hasType(annex,5);
@@ -318,7 +334,6 @@ public final class ProjectionService extends Service {
             try{
                 connection.connect(permit);
                 if(!shareAllowed()){revokeFromWorker("Sessão não autorizada após conexão");return;}
-                main.post(new Runnable(){public void run(){if(running&&!finishing&&state()==SessionGate.State.ACTIVE)remoteConnected=true;}});
                 sendTick.run();
             }catch(Exception e){fail("Falha de conexão",e);}
             catch(OutOfMemoryError e){fail("Memória insuficiente na conexão",e);}
