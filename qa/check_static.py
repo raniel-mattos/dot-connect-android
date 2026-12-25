@@ -7,7 +7,7 @@ manifest=ET.parse(root/"app/src/main/AndroidManifest.xml").getroot()
 permissions={p.get(n+"name") for p in manifest.findall("uses-permission")}
 assert permissions=={"android.permission.INTERNET","android.permission.FOREGROUND_SERVICE","android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION","android.permission.POST_NOTIFICATIONS","android.permission.CAMERA"}
 assert manifest.get("package")=="br.com.dotconnect"
-assert int(manifest.get(n+"versionCode"))>=4
+assert int(manifest.get(n+"versionCode"))>=5
 app=manifest.find("application")
 assert app.get(n+"allowBackup")=="false"
 assert app.get(n+"usesCleartextTraffic")=="false"

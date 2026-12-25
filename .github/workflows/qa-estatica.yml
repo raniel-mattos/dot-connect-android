@@ -24,11 +24,13 @@ jobs:
       - name: Testar transições e concorrência do gate Java
         run: |
           mkdir -p /tmp/dot-gate-test
-          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/FrameSlot.java app/src/main/java/br/com/dotconnect/CaptureGate.java app/src/main/java/br/com/dotconnect/ShareGuard.java app/src/main/java/br/com/dotconnect/FrameTransport.java app/src/main/java/br/com/dotconnect/TransportSockets.java qa/java/br/com/dotconnect/SessionGateTest.java qa/java/br/com/dotconnect/FrameSlotTest.java qa/java/br/com/dotconnect/CaptureGateTest.java qa/java/br/com/dotconnect/ShareGuardTest.java
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/FrameSlot.java app/src/main/java/br/com/dotconnect/CaptureGate.java app/src/main/java/br/com/dotconnect/ShareGuard.java app/src/main/java/br/com/dotconnect/FrameTransport.java app/src/main/java/br/com/dotconnect/TransportSockets.java app/src/main/java/br/com/dotconnect/TeardownBarrier.java app/src/main/java/br/com/dotconnect/CrashSummary.java qa/java/br/com/dotconnect/SessionGateTest.java qa/java/br/com/dotconnect/FrameSlotTest.java qa/java/br/com/dotconnect/CaptureGateTest.java qa/java/br/com/dotconnect/ShareGuardTest.java qa/java/br/com/dotconnect/TeardownBarrierTest.java qa/java/br/com/dotconnect/CrashSummaryTest.java
           java -cp /tmp/dot-gate-test br.com.dotconnect.SessionGateTest
           java -cp /tmp/dot-gate-test br.com.dotconnect.FrameSlotTest
           java -cp /tmp/dot-gate-test br.com.dotconnect.CaptureGateTest
           java -cp /tmp/dot-gate-test br.com.dotconnect.ShareGuardTest
+          java -cp /tmp/dot-gate-test br.com.dotconnect.TeardownBarrierTest
+          java -cp /tmp/dot-gate-test br.com.dotconnect.CrashSummaryTest
       - name: Testar pareamento e interoperabilidade QR
         run: |
           javac -cp deps/zxing-core-3.5.3.jar -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/PairingCode.java app/src/main/java/br/com/dotconnect/ScanGate.java app/src/main/java/br/com/dotconnect/CameraSafety.java qa/java/br/com/dotconnect/PairingCodeTest.java

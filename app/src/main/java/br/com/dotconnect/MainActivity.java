@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24),dp(24),dp(24),dp(28));
         scroll.addView(content); setContentView(scroll);
-        addText(content,"Dot Connect",32,FG); addText(content,"v0.3.1 • Compartilhamento de tela",14,MUTED);
+        addText(content,"Dot Connect",32,FG); addText(content,"v0.3.2 • Compartilhamento de tela",14,MUTED);
         addText(content,"Sessão de tela",22,GREEN);
         status=addText(content,"Nenhuma sessão ativa.",17,FG);
         addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. Limite: 15 min.",15,MUTED);
@@ -123,7 +123,7 @@ public final class MainActivity extends Activity {
         if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
     private void updateStatus(){
         SessionGate.State state=ProjectionService.state();boolean active=state==SessionGate.State.ACTIVE;boolean idle=state==SessionGate.State.IDLE;boolean canStart=idle&&CameraSafety.clear();
-        status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?"Encerrando sessão…":active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
+        status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?(ProjectionService.lastStopReason().startsWith("Encerramento")?ProjectionService.lastStopReason():"Encerrando sessão…"):active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
         start.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(active&&!transitionPending);preview.setEnabled(active&&!transitionPending);
         if(!active)hidePreview();else if(previewVisible){android.graphics.Bitmap frame=ProjectionService.copyPreview();if(frame!=null){if(previewBitmap!=null){previewImage.setImageDrawable(null);previewBitmap.recycle();}previewBitmap=frame;previewImage.setImageBitmap(frame);previewImage.setVisibility(View.VISIBLE);}preview.setText("Ocultar quadro");}
     }
@@ -140,9 +140,7 @@ public final class MainActivity extends Activity {
         return visible&&!isFinishing()&&!isDestroyed();
     }
     private void stopCapture(){
-        if(ProjectionService.state()==SessionGate.State.ACTIVE&&ProjectionService.requestStop()){
-            stopService(new Intent(this,ProjectionService.class));
-        }
+        if(ProjectionService.state()==SessionGate.State.ACTIVE)ProjectionService.requestStop();
     }
     /** One common gate for all app and browser destinations; timeout fails closed. */
     private void afterCaptureStopped(final Runnable action){
@@ -212,7 +210,22 @@ public final class MainActivity extends Activity {
                 }
             }catch(RuntimeException e){info+="\nHistórico de saídas indisponível neste aparelho.";}
         }
-        new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico local").setMessage(info).setPositiveButton("Fechar",null).show();
+        info+="\n\n"+CrashDiagnostics.report();
+        final boolean enabled=CrashDiagnostics.enabled();
+        new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico local").setMessage(info)
+            .setPositiveButton("Fechar",null)
+            .setNeutralButton(enabled?"Desativar e apagar":"Ativar registro local",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){
+                if(enabled){
+                    toast(CrashDiagnostics.setEnabled(false)?"Registro desativado e apagado.":"Não foi possível confirmar a exclusão.");
+                }else{
+                    new android.app.AlertDialog.Builder(MainActivity.this).setTitle("Ativar diagnóstico opcional?")
+                        .setMessage("Se ocorrer outra falha Java, salvar somente a classe da exceção, data e até três pontos do código do Dot Connect, neste aparelho. Nenhuma mensagem de erro, tela, senha, endereço ou envio automático. Você pode desativar e apagar quando quiser.")
+                        .setNegativeButton("Não",null)
+                        .setPositiveButton("Ativar",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface dialog,int which){
+                            toast(CrashDiagnostics.setEnabled(true)?"Registro local ativado.":"Não foi possível ativar o registro.");
+                        }}).show();
+                }
+            }}).show();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
 }
