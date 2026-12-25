@@ -43,13 +43,13 @@ public final class ManualDemoActivity extends Activity {
         form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);root.addView(form);
         ip=field("IPv4 privado do PC");pin=field("SHA-256 do certificado");token=field("Token único da demonstração");
         token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        start=button(form,"Autorizar demonstração por 2 minutos",v->start());
+        start=button(form,"Autorizar demonstração por 2 minutos",new View.OnClickListener(){public void onClick(View v){start();}});
         start.setFilterTouchesWhenObscured(true);
-        Button stop=button(root,"Encerrar imediatamente",v->stop("Encerrado localmente."));
+        Button stop=button(root,"Encerrar imediatamente",new View.OnClickListener(){public void onClick(View v){stop("Encerrado localmente.");}});
         counter=new TextView(this);root.addView(counter);
-        plus=button(root,"Somar (fictício)",v->{value++;refresh();});
-        minus=button(root,"Subtrair (fictício)",v->{value--;refresh();});
-        toggle=button(root,"Alternar (fictício)",v->{selected=!selected;refresh();});
+        plus=button(root,"Somar (fictício)",new View.OnClickListener(){public void onClick(View v){value++;refresh();}});
+        minus=button(root,"Subtrair (fictício)",new View.OnClickListener(){public void onClick(View v){value--;refresh();}});
+        toggle=button(root,"Alternar (fictício)",new View.OnClickListener(){public void onClick(View v){selected=!selected;refresh();}});
         refresh();setContentView(root);
     }
 
@@ -76,21 +76,21 @@ public final class ManualDemoActivity extends Activity {
         final ManualDemoGate local=new ManualDemoGate(SystemClock.elapsedRealtime());
         final ManualDemoWire connection=new ManualDemoWire(pair);
         gate=local;wire=connection;status.setText("● Sessão autorizada nesta tela (máx. 2 minutos).");
-        ui.postDelayed(()->{if(gate==local)stop("Tempo encerrado.");},ManualDemoGate.MAX_MS);
-        new Thread(()->{
-            try{connection.run((sequence,operation)->{
+        ui.postDelayed(new Runnable(){public void run(){if(gate==local)stop("Tempo encerrado.");}},ManualDemoGate.MAX_MS);
+        new Thread(new Runnable(){public void run(){
+            try{connection.run(new ManualDemoWire.Sink(){public boolean command(final int sequence,final int operation){
                 CountDownLatch completed=new CountDownLatch(1);AtomicBoolean result=new AtomicBoolean(false);
-                ui.post(()->{
-                    try{result.set(gate==local&&local.authorize(sequence,operation,SystemClock.elapsedRealtime(),eligible(),this::action));}
+                ui.post(new Runnable(){public void run(){
+                    try{result.set(gate==local&&local.authorize(sequence,operation,SystemClock.elapsedRealtime(),eligible(),new ManualDemoGate.Action(){public boolean run(int op){return action(op);}}));}
                     finally{completed.countDown();}
-                });
+                }});
                 try{
                     if(!completed.await(1500,TimeUnit.MILLISECONDS)){local.stop();connection.abort();return false;}
                     return result.get();
                 }catch(InterruptedException ex){Thread.currentThread().interrupt();local.stop();connection.abort();return false;}
-            });}catch(Exception ignored){/* No raw network or secret logs. */}
-            finally{local.stop();connection.abort();ui.post(()->{if(gate==local)stop("Sessão finalizada. Autorize novo pareamento para continuar.");});}
-        },"manual-demo-peer").start();
+            }});}catch(Exception ignored){/* No raw network or secret logs. */}
+            finally{local.stop();connection.abort();ui.post(new Runnable(){public void run(){if(gate==local)stop("Sessão finalizada. Autorize novo pareamento para continuar.");}});}
+        }},"manual-demo-peer").start();
     }
     private boolean action(int operation){
         Button target=operation==ManualDemoGate.INCREMENT?plus:operation==ManualDemoGate.DECREMENT?minus:operation==ManualDemoGate.TOGGLE?toggle:null;
