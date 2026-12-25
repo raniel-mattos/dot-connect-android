@@ -74,9 +74,9 @@ class BridgeTest(unittest.TestCase):
 
     def msg(self,**changes):
         d=cb.read_descriptor()
-        msg={"v":1,"instance":d["instance"],"token":d["token"],"id":cb.secrets.token_hex(16),"command":"status","value":None}
+        msg={"v":cb.VERSION,"instance":d["instance"],"id":cb.secrets.token_hex(16),"command":"status","value":None}
         msg.update(changes)
-        return msg
+        return cb._signed(d["token"],cb.REQUEST_DOMAIN,msg)
 
     def test_real_cli_explicit_activation_and_terminal_stop(self):
         self.assertFalse(self.bridge.active())
@@ -104,7 +104,7 @@ class BridgeTest(unittest.TestCase):
 
     def test_unauthorized_unknown_schema_malformed_and_replay(self):
         self.bridge.start()
-        for msg in (self.msg(token="0"*64),self.msg(instance="0"*32),self.msg(command="shell"),
+        for msg in ({**self.msg(),"mac":"0"*64},self.msg(token="0"*64),{**self.msg(),"command":"stop"},{**self.msg(command="fullscreen",value="on"),"value":"off"},self.msg(instance="0"*32),self.msg(command="shell"),
                     self.msg(value="on"),self.msg(v=True),self.msg(extra=True),
                     self.msg(command="fullscreen",value="toggle")):
             self.assertEqual(self.raw(msg),[])
@@ -116,6 +116,67 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(len(self.raw(valid)),1)
         self.assertEqual(self.raw(valid),[])
         self.assertEqual(len(self.calls),1)
+
+    def test_fake_endpoint_cannot_read_token_or_forge_response(self):
+        self.bridge.start()
+        old=cb.read_descriptor()
+        self.bridge.close();self.bridge._activation.thread.join(2.5)
+        # Emulate a stale descriptor whose endpoint has been taken over: retain
+        # the prior capability/instance, point it at a separately bound fake endpoint.
+        # The fake endpoint learns the nonce,
+        # but cannot manufacture a response MAC without the out-of-band token.
+        with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as fake:
+            fake.bind(("127.0.0.1",0));old["port"]=fake.getsockname()[1]
+            fake.listen(1);fake.settimeout(3)
+            cb._write_descriptor(cb._path(),old)
+            captured=[]
+            def answer():
+                with fake.accept()[0] as sock:
+                    deadline=time.monotonic()+2
+                    msg=cb._receive(sock,deadline)
+                    captured.append(msg)
+                    reply={k:msg[k] for k in cb.REQUEST_FIELDS}
+                    reply.update(ok=True,result={"state":"viewing","fullscreen":False},mac=msg["mac"])
+                    cb._send(sock,reply,deadline) # reflected request MAC, wrong domain
+            thread=threading.Thread(target=answer);thread.start()
+            rc,out,err=self.cli("status",poll=False)
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(captured),1)
+            self.assertNotIn("token",captured[0])
+            self.assertNotIn(old["token"],json.dumps(captured[0]))
+            self.assertNotEqual(rc,0)
+            self.assertEqual(out,"")
+            self.assertNotIn(old["token"],err)
+            cb._path().unlink()
+
+    def test_result_mac_and_request_binding(self):
+        self.bridge.start()
+        desc=cb.read_descriptor()
+        body={k:v for k,v in self.msg().items() if k!="mac"}
+        result={**body,"ok":True,"result":{"state":"viewing","fullscreen":False}}
+        signed=cb._signed(desc["token"],cb.REPLY_DOMAIN,result)
+        self.assertEqual(cb._verify(desc["token"],cb.REPLY_DOMAIN,signed,cb.REPLY_FIELDS),result)
+        for altered in ({**signed,"command":"stop"},{**signed,"id":"0"*32},
+                        {**signed,"result":{"state":"viewing","fullscreen":True}}):
+            with self.assertRaises(cb.BridgeError):cb._verify(desc["token"],cb.REPLY_DOMAIN,altered,cb.REPLY_FIELDS)
+        # A legitimately signed response to a different request still cannot satisfy
+        # the CLI's random request nonce and exact command/value echo.
+        for change in ({"command":"stop"},{"value":"off"},{"id":"0"*32}):
+            class FakeSocket:
+                def __enter__(self):return self
+                def __exit__(self,*_args):pass
+            captured={}
+            def capture(_sock,msg,_deadline):
+                captured.update(msg)
+            def respond(_sock,_deadline):
+                echo={k:captured[k] for k in cb.REQUEST_FIELDS}
+                echo.update(change)
+                echo.update(ok=True,result={"state":"viewing","fullscreen":False})
+                return cb._signed(desc["token"],cb.REPLY_DOMAIN,echo)
+            with patch.object(cb.socket,"create_connection",return_value=FakeSocket()), \
+                 patch.object(cb,"_send",side_effect=capture),patch.object(cb,"_receive",side_effect=respond):
+                with self.assertRaises(cb.BridgeError):cb.request("status")
 
     def test_expired_and_revoked_pending_not_dispatched(self):
         self.bridge.start()
