@@ -191,7 +191,8 @@ public final class ProjectionService extends Service {
             }else if(SystemClock.elapsedRealtime()-lastSend>=1000){
                 connection.send(VideoTransport.HEARTBEAT,0,NO_PAYLOAD,permit);lastSend=SystemClock.elapsedRealtime();
             }
-        }catch(Exception e){fail("Falha no vídeo",e);return;}
+        }catch(java.io.EOFException e){revokeFromWorker("Conexão encerrada pelo PC ou rede");return;}
+        catch(Exception e){fail("Falha no vídeo",e);return;}
         catch(OutOfMemoryError e){fail("Memória insuficiente no transporte",e);return;}
         finally{if(unit!=null)unit.dispose();}
         Handler handler=transportHandler;
