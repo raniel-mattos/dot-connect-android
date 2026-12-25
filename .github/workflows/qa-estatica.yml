@@ -22,5 +22,6 @@ jobs:
       - name: Testar transições e concorrência do gate Java
         run: |
           mkdir -p /tmp/dot-gate-test
-          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java qa/java/br/com/dotconnect/SessionGateTest.java
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/FrameSlot.java qa/java/br/com/dotconnect/SessionGateTest.java qa/java/br/com/dotconnect/FrameSlotTest.java
           java -cp /tmp/dot-gate-test br.com.dotconnect.SessionGateTest
+          java -cp /tmp/dot-gate-test br.com.dotconnect.FrameSlotTest

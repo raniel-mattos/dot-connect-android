@@ -39,6 +39,6 @@ python3 -m unittest discover -s companion -v
 ANDROID_HOME=/caminho/sdk bash qa/verify_apk.sh build/dot-connect.apk
 ```
 
-Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; teste de concorrência do gate de sessão Java e seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também os atalhos instalados e ausentes (sem busca automática), cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
+Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; testes de concorrência do gate de sessão e de quadro em voo entre sessões Java, além de seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também os atalhos instalados e ausentes (sem busca automática), cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
 
 [Arquitetura inicial](docs/ARQUITETURA_FUTURA.md) · [Suporte assistido externo](docs/INTEGRACAO_ASSISTIDA.md) · [QA histórico v0.1](qa/RESULTS.md)

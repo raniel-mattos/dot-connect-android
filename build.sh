@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+mkdir -p build
+# Output is invalidated before every build, including unsigned/failed builds. Never remove the signing key.
+rm -f build/dot-connect.apk build/dot-connect.apk.idsig build/candidate.apk build/candidate.apk.idsig build/aligned.apk build/unsigned.apk build/base.apk
+trap 'rm -f build/candidate.apk build/candidate.apk.idsig' EXIT
 SDK="${ANDROID_HOME:?Defina ANDROID_HOME}"
 BT="$SDK/build-tools/33.0.2"
 ANDROID_JAR="$SDK/platforms/android-33/android.jar"
-mkdir -p build
-# Output is invalidated before every build, including unsigned/failed builds. Never remove the signing key.
-rm -f build/dot-connect.apk build/dot-connect.apk.idsig build/candidate.apk build/candidate.apk.idsig
-trap 'rm -f build/candidate.apk build/candidate.apk.idsig' EXIT
 rm -rf build/compiled build/classes build/dex build/generated
 mkdir -p build/{compiled,classes,dex,generated}
 "$BT/aapt2" compile --dir app/src/main/res -o build/compiled/resources.zip
@@ -38,6 +38,10 @@ if ! "$BT/apksigner" verify --verbose --print-certs build/candidate.apk | grep -
   exit 1
 fi
 "$BT/zipalign" -c 4 build/candidate.apk
+badging=$("$BT/aapt" dump badging build/candidate.apk)
+grep -F "package: name='br.com.dotconnect'" <<< "$badging" >/dev/null
+digest=$(sha256sum build/candidate.apk)
+# All checks succeeded. The rename is the publication boundary.
 mv build/candidate.apk build/dot-connect.apk
-"$BT/aapt" dump badging build/dot-connect.apk | head -n 20
-sha256sum build/dot-connect.apk
+printf '%s\n' "$badging" | sed -n '1,20p'
+printf '%s  build/dot-connect.apk\n' "${digest%% *}"
