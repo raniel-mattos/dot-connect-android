@@ -17,5 +17,7 @@ assert services[0].get(n+"foregroundServiceType")=="mediaProjection"
 assert services[0].get(n+"stopWithTask")=="true"
 assert not app.findall("receiver") and not app.findall("provider")
 assert len(app.findall("activity"))==1
+queries={x.get(n+"name") for x in manifest.find("queries").findall("package")}
+assert {"com.google.android.gm","ch.protonmail.android","com.openai.chatgpt"} <= queries
 assert manifest.find("uses-sdk").get(n+"targetSdkVersion")=="33"
 print("PASS: manifesto, pacote, versão crescente, serviço privado e permissões explícitas")

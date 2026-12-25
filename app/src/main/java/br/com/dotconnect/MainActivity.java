@@ -54,9 +54,9 @@ public final class MainActivity extends Activity {
         addText(content,"Suporte externo",19,GREEN);
         button(content,"QuickSupport",new View.OnClickListener(){public void onClick(View v){confirmProvider("TeamViewer QuickSupport","com.teamviewer.quicksupport.market","com.android.vending","https://play.google.com/store/apps/details?id=com.teamviewer.quicksupport.market");}});
         button(content,"RustDesk",new View.OnClickListener(){public void onClick(View v){confirmProvider("RustDesk","com.carriez.flutter_hbb","org.fdroid.fdroid","https://rustdesk.com/docs/en/client/android/");}});
-        button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openWebsite("https://chatgpt.com/");}});
-        button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openWebsite("https://mail.google.com/");}});
-        button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openWebsite("https://mail.proton.me/");}});
+        button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openOfficialApp("ChatGPT","com.openai.chatgpt","https://chatgpt.com/");}});
+        button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Gmail","com.google.android.gm","https://mail.google.com/");}});
+        button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Proton Mail","ch.protonmail.android","https://mail.proton.me/");}});
         updateStatus();
     }
     @Override protected void onResume(){super.onResume();handler.removeCallbacks(refresh);handler.post(refresh);}
@@ -110,6 +110,30 @@ public final class MainActivity extends Activity {
         }catch(android.content.pm.PackageManager.NameNotFoundException|ActivityNotFoundException|SecurityException ignored){}
         // Unknown provenance or not installed: offer only the official source, never sideload automatically.
         openWebsite(officialUrl);
+    }
+    private void openOfficialApp(final String label,final String packageId,final String officialUrl){
+        stopService(new Intent(this,ProjectionService.class));hidePreview();
+        final long started=android.os.SystemClock.elapsedRealtime();
+        final Runnable openWhenStopped=new Runnable(){public void run(){
+            if(ProjectionService.isRunning()){
+                if(android.os.SystemClock.elapsedRealtime()-started<2000L)handler.postDelayed(this,100);
+                else toast("Encerre a sessão antes de abrir "+label+".");
+                return;
+            }
+            if(isFinishing()||isDestroyed())return;
+            try{
+                Intent launch=getPackageManager().getLaunchIntentForPackage(packageId);
+                if(launch!=null){
+                    launch.setPackage(packageId);startActivity(launch);return;
+                }
+            }catch(ActivityNotFoundException|SecurityException ignored){}
+            new android.app.AlertDialog.Builder(MainActivity.this)
+                .setTitle(label+" não disponível")
+                .setMessage("O aplicativo não está instalado ou não pôde ser aberto. Abrir o site oficial?")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Abrir site oficial",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){openWebsite(officialUrl);}}).show();
+        }};
+        handler.post(openWhenStopped);
     }
     private void openWebsite(String url){stopService(new Intent(this,ProjectionService.class));hidePreview();try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));}catch(ActivityNotFoundException ex){toast("Nenhum navegador disponível.");}}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}

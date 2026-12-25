@@ -6,7 +6,7 @@ Aplicativo independente para compartilhar a tela do próprio telefone com consen
 
 ## Novidades
 
-- Tela inicial simplificada, escura, com captura local e compartilhamento remoto separados.
+- Tela inicial simplificada, escura, com captura local e compartilhamento remoto separados. Atalhos ChatGPT, Gmail e Proton Mail tentam abrir diretamente o aplicativo instalado pelo identificador do pacote; se indisponível, o site oficial exige escolha explícita. Não inicia busca automaticamente.
 - Visualização contínua (aproximadamente 1 quadro/s, até 720 px) em um PC de confiança na mesma rede IPv4 privada, com conexão direta TLS 1.2/1.3 e certificado temporário conferido pelo telefone.
 - Pareamento com código aleatório de 256 bits, uso único, janela de 2 minutos; nova autorização Android e pareamento para cada sessão.
 - Sem servidor público, encaminhamento de portas, relay, armazenamento de quadros, acesso desassistido, teclado remoto, AccessibilityService ou ADB. Não funciona em redes distintas por padrão.
@@ -39,6 +39,6 @@ python3 -m unittest discover -s companion -v
 ANDROID_HOME=/caminho/sdk bash qa/verify_apk.sh build/dot-connect.apk
 ```
 
-Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
+Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também os atalhos instalados e ausentes (sem busca automática), cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
 
 [Arquitetura inicial](docs/ARQUITETURA_FUTURA.md) · [Suporte assistido externo](docs/INTEGRACAO_ASSISTIDA.md) · [QA histórico v0.1](qa/RESULTS.md)
