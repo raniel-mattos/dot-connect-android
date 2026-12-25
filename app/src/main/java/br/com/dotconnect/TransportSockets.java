@@ -17,12 +17,12 @@ final class TransportSockets {
     }
     synchronized boolean abort(){
         closed=true;
-        if(raw!=null)try{raw.close();}catch(IOException ignored){return raw.isClosed();}
+        if(raw!=null)try{raw.close();}catch(IOException|RuntimeException ignored){return raw.isClosed();}
         return true;
     }
     synchronized boolean close(){
         boolean ok=abort();
-        if(wrapped!=null&&wrapped!=raw)try{wrapped.close();}catch(IOException ignored){ok&=wrapped.isClosed();}
+        if(wrapped!=null&&wrapped!=raw)try{wrapped.close();}catch(IOException|RuntimeException ignored){ok&=wrapped.isClosed();}
         return ok;
     }
 }

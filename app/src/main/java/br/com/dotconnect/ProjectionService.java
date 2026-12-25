@@ -39,7 +39,11 @@ public final class ProjectionService extends Service {
     static boolean requestStop(){
         if(!GATE.stop())return false;
         lastStopReason="Encerrada pelo usuário";
-        ProjectionService s=activeService;if(s!=null)s.revokeImmediately();
+        ProjectionService s=activeService;
+        if(s!=null){
+            s.revokeImmediately();
+            Handler h=s.main;if(h!=null)h.post(new Runnable(){public void run(){s.endSession("Encerrada pelo usuário");}});
+        }
         return true;
     }
     static boolean isRunning(){return state()!=SessionGate.State.IDLE;}
@@ -64,6 +68,12 @@ public final class ProjectionService extends Service {
     private ByteBuffer contiguous;
     private byte[] row;
     private volatile RemoteViewer viewer;
+    private final TeardownBarrier teardown=new TeardownBarrier();
+    private boolean foregroundStarted,selfStopIssued,destroying,destroyed,ownsSession,foregroundRemovalFailed;
+    private String stopRequestedReason;
+    private final Runnable teardownWarning=new Runnable(){public void run(){
+        if(!teardown.ready())warnTeardown("Encerramento ainda não confirmado. Se persistir, force a parada do Dot Connect.");
+    }};
 
     private final Runnable expiry=new Runnable(){public void run(){endSession("Limite de 15 minutos");}};
     private final Runnable monitor=new Runnable(){public void run(){
@@ -109,7 +119,7 @@ public final class ProjectionService extends Service {
     private void revokeImmediately(){
         if(activeService==this)running=false;
         RemoteViewer c=viewer;if(c!=null)c.abort(); // close raw socket first, no TLS/ACK wait
-        FRAMES.end(generation); // invalidate generation before any future frame copy or publication
+        try{FRAMES.end(generation);}catch(RuntimeException e){Log.w(TAG,"Falha ao invalidar quadro: "+e.getClass().getSimpleName());} // revoke guard already denies all frames
     }
     private void revokeFromWorker(final String reason){
         if(activeService!=this||finishing)return;
@@ -131,8 +141,15 @@ public final class ProjectionService extends Service {
         NotificationChannel c=n.getNotificationChannel(CHANNEL);
         return n.areNotificationsEnabled()&&c!=null&&c.getImportance()!=NotificationManager.IMPORTANCE_NONE;
     }
-    @Override public void onCreate(){super.onCreate();main=new Handler(Looper.getMainLooper());activeService=this;createChannel(this);}
+    @Override public void onCreate(){
+        super.onCreate();main=new Handler(Looper.getMainLooper());
+        // A stale notification may start another service after Android destroys the previous one.
+        // Never let that instance acknowledge or complete the previous session's teardown.
+        if(activeService==null&&state()==SessionGate.State.STARTING){activeService=this;ownsSession=true;}
+        createChannel(this);
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
+        if(!ownsSession){stopSelf();return START_NOT_STICKY;}
         if(intent==null||ACTION_STOP.equals(intent.getAction())){endSession("Encerrada pelo usuário");return START_NOT_STICKY;}
         if(!ACTION_START.equals(intent.getAction())||running||finishing)return START_NOT_STICKY;
         if(state()!=SessionGate.State.STARTING||!CameraSafety.clear()){endSession("Estado de início inválido");return START_NOT_STICKY;}
@@ -146,6 +163,7 @@ public final class ProjectionService extends Service {
             // Promote immediately, before resource/worker allocation.
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             else startForeground(NOTIFICATION_ID,notification());
+            foregroundStarted=true;
             if(!notificationsEnabled(getSystemService(NotificationManager.class))||getSystemService(KeyguardManager.class).isDeviceLocked()){endSession("Notificação ou desbloqueio indisponível");return START_NOT_STICKY;}
             MediaProjectionManager pm=getSystemService(MediaProjectionManager.class);
             projection=pm.getMediaProjection(result,data);
@@ -238,34 +256,136 @@ public final class ProjectionService extends Service {
     }
     private void endSession(String reason){
         if(finishing)return;
-        finishing=true;lastStopReason=reason;Log.i(TAG,reason);GATE.stop();revokeImmediately();cleanup();stopSelf();
-    }
-    private boolean cleanup(){
-        running=false;FRAMES.end(generation);remoteConnected=false;remoteRequested=false;
-        boolean complete=true;
-        RemoteViewer c=viewer;if(c!=null){if(c.close())viewer=null;else complete=false;}
-        if(transportHandler!=null){transportHandler.removeCallbacksAndMessages(null);transportHandler=null;}
-        if(transportWorker!=null){try{transportWorker.quitSafely();transportWorker=null;}catch(RuntimeException e){complete=false;}}
+        finishing=true;stopRequestedReason=reason;lastStopReason=reason;Log.i(TAG,reason);
+        GATE.stop();revokeImmediately();
+        remoteConnected=false;remoteRequested=false;
         if(main!=null){main.removeCallbacks(expiry);main.removeCallbacks(monitor);}
-        if(receiverRegistered){try{unregisterReceiver(screenOff);receiverRegistered=false;}catch(IllegalArgumentException ignored){receiverRegistered=false;}}
-        // Native display/reader must not close while an acquired Image's ByteBuffer is read.
-        if(!capture.close(new CaptureGate.Close(){public boolean close(){
-            boolean closed=true;
-            if(display!=null){try{display.release();display=null;}catch(RuntimeException e){closed=false;}}
-            if(reader!=null){try{reader.setOnImageAvailableListener(null,null);reader.close();reader=null;}catch(RuntimeException e){closed=false;}}
-            if(contiguous!=null){contiguous.clear();while(contiguous.remaining()>=8)contiguous.putLong(0L);while(contiguous.hasRemaining())contiguous.put((byte)0);contiguous=null;}
-            if(row!=null){java.util.Arrays.fill(row,(byte)0);row=null;}return closed;
-        }}))complete=false;
-        if(captureHandler!=null){captureHandler.removeCallbacksAndMessages(null);captureHandler=null;}
-        if(captureWorker!=null){try{captureWorker.quitSafely();captureWorker=null;}catch(RuntimeException e){complete=false;}}
-        if(projection!=null){try{projection.unregisterCallback(callback);projection.stop();projection=null;}catch(RuntimeException e){complete=false;}}
-        if(complete)try{stopForeground(STOP_FOREGROUND_REMOVE);}catch(RuntimeException e){complete=false;}
-        return complete;
+        if(receiverRegistered){
+            try{unregisterReceiver(screenOff);receiverRegistered=false;}
+            catch(RuntimeException e){receiverRegistered=false;Log.w(TAG,"Falha ao remover indicador: "+e.getClass().getSimpleName());}
+        }
+        // Never stopService or close TLS/ImageReader on the UI thread while owners are working.
+        // Both workers acknowledge their own resource cleanup; no blocking join on main.
+        updateStoppingNotification("Encerrando compartilhamento…");
+        if(main!=null)main.postDelayed(teardownWarning,5000);
+        closeCaptureOnOwner();
+        closeTransportOnOwner();
+    }
+    private void updateStoppingNotification(String detail){
+        if(!foregroundStarted||destroying||destroyed)return;
+        try{
+            Notification n=new Notification.Builder(this,CHANNEL).setContentTitle("Dot Connect • encerrando")
+                .setContentText(detail).setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setOngoing(true).setOnlyAlertOnce(true).build();
+            getSystemService(NotificationManager.class).notify(NOTIFICATION_ID,n);
+        }catch(RuntimeException e){Log.w(TAG,"Falha no indicador: "+e.getClass().getSimpleName());}
+    }
+    private void warnTeardown(String reason){
+        lastStopReason=reason;Log.w(TAG,reason);updateStoppingNotification(reason);
+    }
+    private void closeCaptureOnOwner(){
+        final Handler handler=captureHandler;
+        final HandlerThread worker=captureWorker;
+        if(handler==null){
+            // No callback was ever installed without a handler; failed startup has no reader in flight.
+            captureClosed(releaseCaptureResources());return;
+        }
+        try{handler.removeCallbacksAndMessages(null);}catch(RuntimeException e){Log.w(TAG,"Falha ao cancelar captura: "+e.getClass().getSimpleName());}
+        try{
+            if(!handler.post(new Runnable(){public void run(){
+                boolean ok=releaseCaptureResources();
+                try{if(worker!=null)worker.quitSafely();}catch(RuntimeException e){ok=false;}
+                final boolean result=ok;
+                main.post(new Runnable(){public void run(){captureClosed(result);}});
+            }}))captureClosed(false);
+        }catch(RuntimeException e){captureClosed(false);}
+    }
+    private boolean releaseCaptureResources(){
+        try{
+            return capture.close(new CaptureGate.Close(){public boolean close(){
+                boolean ok=true;
+                if(display!=null){try{display.release();display=null;}catch(RuntimeException e){ok=false;}}
+                if(reader!=null){
+                    try{reader.setOnImageAvailableListener(null,null);}catch(RuntimeException e){Log.w(TAG,"Falha ao remover listener: "+e.getClass().getSimpleName());}
+                    try{reader.close();reader=null;}catch(RuntimeException e){ok=false;}
+                }
+                if(contiguous!=null){contiguous.clear();while(contiguous.remaining()>=8)contiguous.putLong(0L);while(contiguous.hasRemaining())contiguous.put((byte)0);contiguous=null;}
+                if(row!=null){java.util.Arrays.fill(row,(byte)0);row=null;}
+                return ok;
+            }});
+        }catch(RuntimeException e){Log.w(TAG,"Falha ao liberar captura: "+e.getClass().getSimpleName());return false;}
+    }
+    private void captureClosed(boolean result){
+        captureHandler=null;captureWorker=null;
+        teardown.acknowledge(TeardownBarrier.Resource.CAPTURE,result);
+        // Only a confirmed closure permits stopping projection; if the owner post failed,
+        // native resources may still be in flight. Do not touch projection in that case.
+        if(!result||!teardown.mayStopProjection()){
+            teardown.acknowledge(TeardownBarrier.Resource.PROJECTION,false);
+            maybeCompleteTeardown();return;
+        }
+        boolean projectionClosed=true;
+        if(projection!=null){
+            try{projection.unregisterCallback(callback);}catch(RuntimeException e){Log.w(TAG,"Falha ao remover callback: "+e.getClass().getSimpleName());}
+            try{projection.stop();projection=null;}catch(RuntimeException e){projectionClosed=false;}
+        }
+        teardown.acknowledge(TeardownBarrier.Resource.PROJECTION,projectionClosed);
+        maybeCompleteTeardown();
+    }
+    private void closeTransportOnOwner(){
+        final Handler handler=transportHandler;
+        final HandlerThread worker=transportWorker;
+        final RemoteViewer connection=viewer;
+        if(handler==null){
+            // No transport runnable was started. No TLS handshake/ACK can be in flight.
+            boolean ok=true;try{if(connection!=null)ok=connection.close();}catch(RuntimeException e){ok=false;}
+            transportClosed(ok);return;
+        }
+        try{handler.removeCallbacksAndMessages(null);}catch(RuntimeException e){Log.w(TAG,"Falha ao cancelar transporte: "+e.getClass().getSimpleName());}
+        try{
+            if(!handler.post(new Runnable(){public void run(){
+                boolean ok=true;
+                try{if(connection!=null)ok=connection.close();}catch(RuntimeException e){ok=false;}
+                try{if(worker!=null)worker.quitSafely();}catch(RuntimeException e){ok=false;}
+                final boolean result=ok;
+                main.post(new Runnable(){public void run(){transportClosed(result);}});
+            }}))transportClosed(false);
+        }catch(RuntimeException e){transportClosed(false);}
+    }
+    private void transportClosed(boolean result){
+        transportHandler=null;transportWorker=null;
+        if(result)viewer=null;
+        teardown.acknowledge(TeardownBarrier.Resource.TRANSPORT,result);
+        maybeCompleteTeardown();
+    }
+    private void maybeCompleteTeardown(){
+        if(teardown.failed()){
+            warnTeardown("Encerramento não confirmado. Force a parada do Dot Connect se persistir.");
+            return;
+        }
+        if(!teardown.ready())return;
+        if(main!=null)main.removeCallbacks(teardownWarning);
+        if(destroyed){
+            lastStopReason=foregroundRemovalFailed?"Recursos liberados; remoção explícita do indicador falhou; serviço encerrado.":stopRequestedReason+" (recursos liberados)";
+            if(activeService==this)activeService=null;
+            GATE.completed(true);return;
+        }
+        if(destroying||selfStopIssued)return;
+        selfStopIssued=true;
+        try{
+            if(foregroundStarted){stopForeground(STOP_FOREGROUND_REMOVE);foregroundStarted=false;}
+        }catch(RuntimeException e){foregroundRemovalFailed=true;lastStopReason="Recursos liberados; Android não confirmou remoção explícita do indicador.";Log.w(TAG,"Falha ao remover foreground: "+e.getClass().getSimpleName());}
+        try{stopSelf();}catch(RuntimeException e){warnTeardown("Recursos liberados, mas Android não confirmou encerramento do serviço.");}
     }
     @Override public void onDestroy(){
-        if(!finishing&&state()!=SessionGate.State.STOPPING){lastStopReason="Serviço encerrado pelo Android ou pela tela de recentes";Log.i(TAG,lastStopReason);}
-        finishing=true;GATE.stop();revokeImmediately();boolean complete=cleanup();super.onDestroy();if(activeService==this)activeService=null;GATE.completed(complete);
+        if(!ownsSession){super.onDestroy();return;}
+        destroying=true;
+        try{
+            if(!finishing)endSession("Serviço encerrado pelo Android ou pela tela de recentes");
+        }finally{
+            try{super.onDestroy();}finally{destroyed=true;maybeCompleteTeardown();}
+        }
     }
-    @Override public void onTaskRemoved(Intent root){endSession("Tarefa removida");super.onTaskRemoved(root);}
+    @Override public void onTaskRemoved(Intent root){if(ownsSession)endSession("Tarefa removida");super.onTaskRemoved(root);}
     @Override public IBinder onBind(Intent i){return null;}
 }

@@ -1,8 +1,18 @@
 # Dot Connect — Android
 
-> Protótipo v0.3.1 (em revisão) · Java · MediaProjection · visualizador privado
+> Protótipo v0.3.2 (em revisão) · Java · MediaProjection · visualizador privado
 
 Aplicativo independente de visualização consentida da tela do próprio telefone. **Não é um produto oficial da OpenAI ou do ChatGPT. Não integra o Dot/ChatGPT diretamente e não controla toques.** A v0.2 teve o visualizador iniciado em Windows e APK atualizado no Infinix; o pareamento manual foi reprovado pelo proprietário.
+
+## v0.3.2: encerramento sem bloqueio da interface
+
+Teste físico v0.3.1 confirmou captura estável enquanto outro aplicativo era usado, mas o encerramento apresentou falha Java (ApplicationExitInfo código 4). A classe/stack real da falha não foi obtida; não há causa comprovada. Este hotfix não muda FPS, resolução, protocolo ou controles.
+
+- O botão Encerrar revoga imediatamente a sessão, invalida o quadro, aborta TCP bruto e solicita teardown assíncrono; não chama stopService diretamente.
+- Reader/display encerram na thread de captura, wrapper TLS encerra na thread de transporte, e MediaProjection no main somente após confirmação bem-sucedida da captura; erro ou post não confirmado impede tocar a projeção. Nenhuma espera/join da rede na UI; serviço só sai do foreground e para após confirmação dos três recursos, sem repetir teardown no onDestroy.
+- Falha de fechamento mantém STOPPING, impede novo compartilhamento; indicador/status explicam se encerramento não foi confirmado. Não é possível recuperar bytes já escritos.
+- Diagnóstico local opcional (desligado por padrão): classe de exceção, data e no máximo três frames próprios sanitizados, sem mensagem, trace completo, imagens, credenciais ou envio. Usuário pode ativar e apagar pelo botão Diagnóstico.
+- Testes automatizados da barreira de teardown e saneamento dos diagnósticos; homologação física de Encerrar ainda necessária.
 
 ## v0.3.1: estabilidade de captura
 
@@ -43,7 +53,7 @@ python3 qa/check_static.py
 python3 -m unittest discover -s companion -v
 ```
 
-A build padrão é não assinada. Pacote `br.com.dotconnect`, versionCode 4, versão 0.3.1. Para atualização, use a chave original conforme build.sh; validação do certificado anterior é obrigatória. Não desinstale se falhar a assinatura. Não publique chave ou senha. A distribuição privada requer revisão e teste; nenhum acesso autônomo ou servidor público.
+A build padrão é não assinada. Pacote `br.com.dotconnect`, versionCode 5, versão 0.3.2. Para atualização, use a chave original conforme build.sh; validação do certificado anterior é obrigatória. Não desinstale se falhar a assinatura. Não publique chave ou senha. A distribuição privada requer revisão e teste; nenhum acesso autônomo ou servidor público.
 
 ## Estado da validação
 
