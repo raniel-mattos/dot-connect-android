@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24),dp(24),dp(24),dp(28));
         scroll.addView(content); setContentView(scroll);
-        addText(content,"Dot Connect",32,FG); addText(content,"v0.3 • Compartilhamento de tela",14,MUTED);
+        addText(content,"Dot Connect",32,FG); addText(content,"v0.3.1 • Compartilhamento de tela",14,MUTED);
         addText(content,"Sessão de tela",22,GREEN);
         status=addText(content,"Nenhuma sessão ativa.",17,FG);
         addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. Limite: 15 min.",15,MUTED);
@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
         button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openOfficialApp("ChatGPT","com.openai.chatgpt","https://chatgpt.com/");}});
         button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Gmail","com.google.android.gm","https://mail.google.com/");}});
         button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Proton Mail","ch.protonmail.android","https://mail.proton.me/");}});
+        button(content,"Diagnóstico da última sessão",new View.OnClickListener(){public void onClick(View v){showDiagnostics();}});
         updateStatus();
     }
     @Override protected void onResume(){super.onResume();visible=true;handler.removeCallbacks(refresh);handler.post(refresh);}
@@ -185,6 +186,33 @@ public final class MainActivity extends Activity {
     }
     private void openWebsite(final String url){
         afterCaptureStopped(new Runnable(){public void run(){try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));}catch(ActivityNotFoundException ex){toast("Nenhum navegador disponível.");}}});
+    }
+    private void showDiagnostics(){
+        String info="Última sessão neste processo: "+ProjectionService.lastStopReason();
+        if(Build.VERSION.SDK_INT>=30){
+            try{
+                android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);
+                java.util.List<android.app.ApplicationExitInfo> exits=manager.getHistoricalProcessExitReasons(getPackageName(),0,8);
+                for(android.app.ApplicationExitInfo exit:exits){
+                    if(!getPackageName().equals(exit.getProcessName()))continue;
+                    int reason=exit.getReason();String label=null;
+                    switch(reason){
+                        case android.app.ApplicationExitInfo.REASON_CRASH:label="Falha Java";break;
+                        case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE:label="Falha nativa";break;
+                        case android.app.ApplicationExitInfo.REASON_ANR:label="Aplicativo não respondeu (ANR)";break;
+                        case android.app.ApplicationExitInfo.REASON_LOW_MEMORY:label="Memória insuficiente";break;
+                        case android.app.ApplicationExitInfo.REASON_SIGNALED:label="Processo encerrado por sinal";break;
+                        case android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE:label="Uso excessivo de recursos";break;
+                    }
+                    if(label!=null){
+                        info+="\n\nÚltima saída relevante registrada pelo Android (pode ser da versão anterior): "+label+
+                            ", código "+reason+", status "+exit.getStatus()+", "+java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(exit.getTimestamp()));
+                        break;
+                    }
+                }
+            }catch(RuntimeException e){info+="\nHistórico de saídas indisponível neste aparelho.";}
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico local").setMessage(info).setPositiveButton("Fechar",null).show();
     }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
 }

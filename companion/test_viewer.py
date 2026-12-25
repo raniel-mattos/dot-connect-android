@@ -66,15 +66,17 @@ class ProtocolTest(unittest.TestCase):
             def work():
                 with server.wrap_socket(left,server_side=True) as sock:
                     pair(sock,"a"*64,time.monotonic()+5)
-                    received.append(receive_frame(sock,time.monotonic()+5))
-                    sock.sendall(b"\x01")
+                    for _ in range(3):
+                        received.append(receive_frame(sock,time.monotonic()+5))
+                        sock.sendall(b"\x01")
             thread=threading.Thread(target=work);thread.start()
             with client.wrap_socket(right,server_hostname="localhost") as sock:
                 self.assertEqual(hashlib.sha256(sock.getpeercert(binary_form=True)).hexdigest(),hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest())
                 sock.sendall(b"a"*64)
                 self.assertEqual(sock.recv(1),b"\x01")
-                sock.sendall(struct.pack(">I",len(frame))+frame)
-                self.assertEqual(sock.recv(1),b"\x01")
+                for _ in range(3):
+                    sock.sendall(struct.pack(">I",len(frame))+frame)
+                    self.assertEqual(sock.recv(1),b"\x01")
             thread.join(5)
-            self.assertEqual(received,[frame])
+            self.assertEqual(received,[frame,frame,frame])
 if __name__ == "__main__": unittest.main()
