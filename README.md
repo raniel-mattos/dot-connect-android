@@ -1,13 +1,37 @@
 # Dot Connect — Android/PC
 
-> Protótipo: visualizador desktop 0.5 (em revisão), APK 0.4.3 · Java · MediaProjection · MediaCodec hardware AVC/H.264 · visualizador privado
+> **Fonte integrada em `main`: APK 0.4.3 (versionCode 9) e visualizador desktop 0.5.0** · Java · MediaProjection · MediaCodec AVC/H.264 · piloto privado, sem release pública de binários.
 
 Aplicativo independente para visualizar consensualmente a tela do próprio telefone. **Não é produto oficial da OpenAI ou do ChatGPT. Não integra o Dot diretamente nem oferece acesso desassistido. O APK é somente visualização, sem gravação/entrada; o desktop 0.5 oferece controle de ponteiro local separado, com scrcpy autorizado.**
 
 
+## Histórico das versões integradas
+
+Os PRs [#1–#10](https://github.com/raniel-mattos/dot-connect-android/pulls?q=is%3Apr+is%3Amerged) foram integrados a `main`, preservando o histórico dos commits. A fonte é pública; os APKs assinados de teste e pacotes privados não constituem publicação de release nem estão anexados ao repositório.
+
+| Versão | Alteração | Estado da validação |
+| --- | --- | --- |
+| 0.1.0 | Protótipo Android de captura consentida local. | Prévia local testada pelo proprietário. |
+| 0.2.0 | Visualizador privado, TLS pinado e atualização sobre a instalação anterior. [#1](https://github.com/raniel-mattos/dot-connect-android/pull/1) | Piloto assinado com certificado original; verificação técnica. |
+| 0.3.0 | QR offline, pareamento e descoberta de rede. [#2](https://github.com/raniel-mattos/dot-connect-android/pull/2) | Pareamento e vídeo físicos confirmados; houve travamento após uso, motivando a correção seguinte. |
+| 0.3.1 | Estabilidade de captura e diagnóstico local. [#3](https://github.com/raniel-mattos/dot-connect-android/pull/3) | Captura em segundo plano continuou funcionando; houve falha ao encerrar. |
+| 0.3.2 | Encerramento ordenado e assíncrono. [#4](https://github.com/raniel-mattos/dot-connect-android/pull/4) | Encerrar normal confirmado fisicamente. |
+| Visualizador 0.3.1 | IPv4 automático no Windows, sem bloquear interface. [#5](https://github.com/raniel-mattos/dot-connect-android/pull/5) | Descoberta de endereço confirmada no PC. |
+| 0.4.0 | H.264 hardware, protocolo DCV2. [#6](https://github.com/raniel-mattos/dot-connect-android/pull/6) | Vídeo real, encoder hardware informado e atraso subjetivo inferior a 1 s; não é medição instrumental. |
+| 0.4.1 | Rotação, proporção, maximização, barra compacta e atalhos. [#7](https://github.com/raniel-mattos/dot-connect-android/pull/7) | Retrato↔paisagem, imagem completa e encerramento confirmados; nitidez considerada insuficiente. |
+| 0.4.2 | DCV3 e duração negociada explicitamente. [#8](https://github.com/raniel-mattos/dot-connect-android/pull/8) | Encerramento sem sessão ativa em segundo plano e média relatada de 9 fps (anteriormente 6); teste físico superior a 15 min ainda não comprovado. |
+| 0.4.3 | Nitidez 720/960/1080, adaptação de recursos e duração sem limite visivelmente pré-selecionada. [#9](https://github.com/raniel-mattos/dot-connect-android/pull/9) | Testes automatizados e piloto privado assinado; sem confirmação física dos três perfis, qualidade, latência ou temperatura. |
+| Desktop 0.5.0 | Modo separado de controle humano local via scrcpy 5.2 já autorizado; APK permanece 0.4.3. [#10](https://github.com/raniel-mattos/dot-connect-android/pull/10) | 41 testes Python e homologação parcial da janela de controle, rotação, controle manual e ausência de áudio. A tentativa de comando direto do Dot no jogo não produziu movimento. |
+
+### Próximas versões em investigação (não implementadas)
+
+- **Android 0.4.4 — ponte de ações do Dot:** não há interface de invocação direta confirmada para este assistente e este telefone. Plugins MCP locais podem ser usados em ambientes desktop compatíveis; isso não comprova integração com um Dot pessoal por celular. O protocolo interno do scrcpy não é API pública estável.
+- **Android 0.4.5 — controle sem Depuração sem fio:** em estudo. MediaProjection apenas captura; a automação global por Accessibility não garante exclusão de telas de credenciais ou permissões. Não há serviço de acessibilidade, ADB arbitrário, API pública de controle ou acesso desassistido implementado. Não confundir pesquisa com release.
+- Melhorias de FPS da captura do APK permanecem propostas; o limite de 15/20 fps do controle local desktop é uma configuração do scrcpy, não uma medida de FPS real e não altera o alvo inicial H.264 do APK.
+
 ## Visualizador desktop 0.5: controle manual local separado (sem mudança no APK)
 
-O APK 0.4.3 permanece **somente visualização** por MediaProjection e DCV3. O visualizador 0.5 mantém o modo H.264 existente e oferece um botão separado **Controle local**. Ele abre o scrcpy 5.2 oficial já instalado no Windows, em janela independente intitulada Dot Connect — Controle local, sem simular incorporação à mesma área de vídeo. O proprietário confirmou previamente funcionamento do scrcpy por ADB sem fio no Infinix X6852. A integração nova, por sua vez, ainda requer homologação física.
+O APK 0.4.3 permanece **somente visualização** por MediaProjection e DCV3. O visualizador 0.5 mantém o modo H.264 existente e oferece um botão separado **Controle local**. Ele abre o scrcpy 5.2 oficial já instalado no Windows, em janela independente intitulada Dot Connect — Controle local, sem simular incorporação à mesma área de vídeo. O proprietário confirmou previamente funcionamento do scrcpy por ADB sem fio no Infinix X6852. O proprietário também confirmou abertura do controle local integrado, rotação, controle manual e ausência de áudio. Uma tentativa de movimentação no jogo mediante comando do Dot não produziu movimento: não há integração direta confirmada.
 
 - Somente após clique explícito, verifica o ZIP oficial e todos os arquivos extraídos do motor local; verifica versão/opções/ADB usando comandos informativos. Consulta somente os serviços oficiais read-only `host:version` e `host:devices-l` (equivalente a adb devices -l) do servidor ADB **já ativo** em loopback 127.0.0.1:5037. Rejeita ausência ou versão incompatível sem iniciar/reiniciar o daemon; nova checagem antes de lançar. O wrapper não executa pareamento, connect/tcpip/USB/root, shell arbitrário ou instalação de apps. O motor scrcpy oficial usa internamente ADB para lançar seu próprio componente temporário. Aceita apenas endpoint IPv4 RFC1918:porta válido, estado `device` e modelo Infinix X6852. Ignora aliases mDNS/USB, estados não autorizados e endpoints públicos; nenhuma seleção automática. O proprietário seleciona exatamente o aparelho conhecido e confirma o aviso. O endereço escolhido não é gravado.
 - Resolução máxima 720/960/1080 e FPS máximo 15/20 são escolhas explícitas para **controle local**, distintas da nitidez do APK. H.264 e bitrate alvo limitado; valores máximos não garantem capacidade/desempenho do hardware. Executa exclusivamente argv fixo validado (`shell=False`), caminho absoluto verificado e serial selecionado, sem comandos arbitrários, áudio, gravação ou sincronização automática de clipboard. Controle por ponteiro; teclado do PC opcional (SDK oficial) por escolha explícita, desmarcado inicialmente; gamepad desabilitado. O scrcpy original ainda possui atalhos manuais e arrastar/soltar arquivos: **não usar**. O wrapper não oferece tais funções nem pode bloquear universalmente diálogos sensíveis, atalhos do motor ou outras aplicações. Não abra senhas, OTP, pagamentos ou dados de clientes; atos sensíveis ficam com o proprietário no aparelho.
@@ -41,11 +65,11 @@ Python CPython 3.12+ x64 regular, Tkinter e OpenSSL (Git for Windows path suport
 3. Instale APK 0.4.3 sobre a versão anterior (não desinstale). Escaneie QR v3 no telefone, autorize câmera e depois diálogo MediaProjection.
 4. Teste somente tela pública sem dados sensíveis. Encerre no telefone ou PC; confirme que visualização e indicador somem. Teste lock, revogação, desconexão, app em segundo plano e tela estática.
 
-**Use visualizador 0.5 e APK 0.4.3** para visualização e nitidez. DCV3 mantém compatibilidade com APK 0.4.2; rejeita v0.4.1/DCV2 e anteriores. O modo local de ponteiro não depende de nova versão do APK.
+**Use visualizador 0.5 e APK 0.4.3** para visualização e nitidez. DCV3 mantém compatibilidade com APK 0.4.2; rejeita v0.4.1/DCV2 e anteriores. O modo local de controle manual não depende de nova versão do APK.
 
 ## Build e dependências
 
-SDK Android API33, minSdk26, build-tools33.0.2; vídeo hardware verificado requer API29+. Pacote br.com.dotconnect, versionCode 9, versão 0.4.3. Build padrão não assinada. Use a chave original para atualizar o APK, com verificação do certificado antes da publicação privada. Nunca copie chave ou senha.
+SDK Android API33, minSdk26, build-tools33.0.2; vídeo hardware verificado requer API29+. Pacote br.com.dotconnect, versionCode 9, versão 0.4.3. Build padrão não assinada. O script produz build não assinado por padrão. Atualizações privadas foram assinadas com a chave original e certificado conferido; nenhum APK, chave ou senha é mantido neste repositório. Merge de fonte não publica binários.
 
 ```bash
 bash fetch-deps.sh
@@ -58,11 +82,18 @@ python3 companion/benchmark_h264.py
 
 Dependências oficiais: ZXing 3.5.3 (Apache-2.0, licença/NOTICE no APK); qrcode 8.2 (BSD); PyAV 19.1.0 (BSD; wheels originais incluem bibliotecas FFmpeg e suas licenças upstream). URLs/SHA256 fixados nos scripts. Não publique binários de dependências no GitHub. A instalação privada deve usar a distribuição original PyPI.
 
-## Validação factual
+## Validação factual e limites
 
-- **v0.3.2 anterior:** proprietário confirmou pareamento, visualização durante mudança de aplicativos e Encerrar normal no Infinix após correção (#4). Viewer PC 0.3.1 confirmou IPv4 automático no Windows (#5). Não são testes físicos da v0.4.
-- **v0.4 física:** proprietário confirmou vídeo quase instantâneo (estimativa subjetiva inferior a 1 segundo) e encerramento pelo PC com telefone sem sessão ativa. Diagnóstico informado pelo proprietário: encoder C2 MTK AVCEncoder, 340×720, alvo 15 fps, 1.991 quadros codificados, 1.819 enviados e 172 descartados, média 6 fps, fila média 65 ms e envio/ACK médio 55 ms (métricas locais relatadas, não medição de latência fim a fim). Reportou barras em paisagem e excesso de controles; correção motivou v0.4.1. EOF durante vídeo encerra de modo fail-closed e passa a indicar “Conexão encerrada pelo PC ou rede”; não diferencia parada intencional de desconexão de rede. **v0.4.1:** build não assinado e testes Java/Python; AVC real sintético gerado por libx264 e decodificado pelo PyAV no ambiente Linux. Benchmark CPU sintético (120 quadros 400×720) mediana decode+PPM 1,336 ms, p95 4,429 ms, pico RSS delta ~7,5 MiB. Esses números não medem telefone, Wi-Fi, temperatura, consumo ou latência tela-a-tela.
-- Se o decoder nativo travar, encerre/force fechamento do visualizador no Windows; não se pode garantir retorno de uma biblioteca nativa bloqueada. Use apenas piloto privado com peer de confiança.
-- v0.4.1 foi auditada/entregue e o proprietário confirmou rotação retrato↔paisagem, imagem em paisagem completa, fit/maximização e Encerrar; relatou nitidez insuficiente. v0.4.2 auditada/entregue com negociação QR e duração (PTS >15 min sintético, não sessão física longa). v0.4.3: testes de política de nitidez, histerese, térmica sintetizada e decoder AVC real 454×960→1080×510, sem medição de desempenho do telefone. Pendente v0.4.3: auditoria independente, assinatura/implantação privada, teste físico nos três tiers, leitura/scroll, resposta e calor do telefone, duração >15 min, rotação e Encerrar/lock/desconexão. Não afirmar melhoria física até medição.
+- Ambiente físico relatado pelo proprietário: Infinix Note 40 5G (modelo X6852), Android 15/XOS 15.1.2 e PC Windows. As versões do sistema foram informadas pelo usuário; não houve validação instrumental em toda a linha de aparelhos Android.
+- Versão 0.4: diagnóstico exibido pelo aplicativo e relatado pelo proprietário: encoder C2 MTK AVCEncoder, 340×720, alvo 15 fps, 1.991 quadros codificados, 1.819 enviados e 172 descartados, média 6 fps, fila média 65 ms e envio/ACK médio 55 ms. Atraso percebido inferior a 1 s; não é medida de latência ponta a ponta. Em 0.4.2, foi relatada média de 9 fps e Encerrar sem atividade em segundo plano. Não se comprovou 15 ou 20 fps sustentados.
+- Benchmark **sintético** H.264 no Linux: 120 quadros 400×720, mediana decode+PPM 1,336 ms, p95 4,429 ms e pico RSS delta ~7,5 MiB. Não mede telefone, Wi-Fi, consumo, temperatura nem latência tela a tela. Testes sintéticos de mudança de dimensões 454×960→1080×510 não comprovam desempenho físico.
+- Versão 0.4.2: prazo superior a 15 min foi exercitado em testes de protocolo/PTS sintético, não em uma sessão física longa. Versão 0.4.3: piloto privado assinado e auditado, mas a melhora de nitidez/responsividade não foi confirmada pelo usuário. Desktop 0.5: testes de controle via subprocess mock e UI mock não operam um aparelho real; o proprietário confirmou funcionamento manual parcial, não controle direto do Dot.
+- O CI de #10 valida manifesto, 41 testes Python (inclui decoder AVC/TLS reais com material sintético, mocks de ADB/controle/GUI), testes Java de estados, autorização, duração, nitidez, descarte/época AVC e QR interoperável. [CI do head aprovado #10](https://github.com/raniel-mattos/dot-connect-android/actions/runs/51711933410). [Plano de testes histórico](qa/TEST_PLAN.md) e [resultados históricos](qa/RESULTS.md) não substituem homologação de versões posteriores.
+- Pendente: comparar fisicamente os três perfis de qualidade, estabilidade/térmica/latência, duração superior a 15 minutos, encerramento e revogação, controle humano completo no desktop e uma interface oficial suportada para comando direto do Dot. Não se prometerá automação de outros aplicativos com permissões não verificadas.
+- Se o decoder nativo travar, feche o visualizador Windows; não se pode garantir retorno de biblioteca nativa bloqueada. Se usar o modo scrcpy, revogue a confiança ADB no próprio telefone depois de terminar, conforme descrito acima. Piloto pessoal e privado; não há servidor público de acesso nem release automática.
 
-[Correção de encerramento v0.3.2 (#4)](https://github.com/raniel-mattos/dot-connect-android/pull/4) · [Descoberta IPv4 viewer (#5)](https://github.com/raniel-mattos/dot-connect-android/pull/5)
+## Referências de integração
+
+- [Computadores e apps no Dot](https://learn.chatgpt.com/docs/dots/computers-and-apps) e [MCP em ambientes compatíveis](https://learn.chatgpt.com/docs/extend/mcp).
+- [MediaProjection no Android](https://developer.android.com/media/grow/media-projection), [AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) e [Computer Control no Android](https://developer.android.com/ai/computer-control).
+- [scrcpy oficial](https://github.com/Genymobile/scrcpy), [protocolo interno de desenvolvimento](https://github.com/Genymobile/scrcpy/blob/master/doc/develop.md) e [modo OTG](https://github.com/Genymobile/scrcpy/blob/master/doc/otg.md).
