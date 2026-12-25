@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION=1
+VERSION=2
 DURATION=15*60
 MAX_MESSAGE=1024
 TIMEOUT=2.0
@@ -100,7 +100,7 @@ def _json(data):
 
 
 def _encoded(data):
-    raw=json.dumps(data,ensure_ascii=True,separators=(",",":"),allow_nan=False).encode("ascii")
+    raw=json.dumps(data,ensure_ascii=True,separators=(",",":"),sort_keys=True,allow_nan=False).encode("ascii")
     if not 1<=len(raw)<=MAX_MESSAGE:raise BridgeError("Mensagem inválida")
     return raw
 
@@ -196,17 +196,46 @@ def _safe_result(command,result):
     return result
 
 
+REQUEST_FIELDS={"v","instance","id","command","value"}
+REPLY_FIELDS=REQUEST_FIELDS|{"ok","result"}
+REQUEST_DOMAIN=b"DotConnect/local-bridge/request/v2\0"
+REPLY_DOMAIN=b"DotConnect/local-bridge/response/v2\0"
+
+
+def _mac(token,domain,body):
+    # Canonical ASCII JSON: sorted keys, no whitespace, no NaN, exact schema.
+    return hmac.new(bytes.fromhex(token),domain+_encoded(body),hashlib.sha256).hexdigest()
+
+
+def _signed(token,domain,body):
+    return {**body,"mac":_mac(token,domain,body)}
+
+
+def _verify(token,domain,msg,fields):
+    if not isinstance(msg,dict) or set(msg)!=fields|{"mac"}:
+        raise BridgeError("Recusado")
+    supplied=msg["mac"]
+    if not isinstance(supplied,str) or not HEX64.fullmatch(supplied):
+        raise BridgeError("Recusado")
+    body={k:msg[k] for k in fields}
+    if not hmac.compare_digest(supplied,_mac(token,domain,body)):
+        raise BridgeError("Recusado")
+    return body
+
+
 def request(command,value=None):
     _command(command,value)
     desc=read_descriptor()
-    nonce=secrets.token_hex(16)
+    body={"v":VERSION,"instance":desc["instance"],"id":secrets.token_hex(16),
+          "command":command,"value":value}
     deadline=time.monotonic()+TIMEOUT
     with socket.create_connection(("127.0.0.1",desc["port"]),timeout=TIMEOUT) as sock:
-        _send(sock,{"v":VERSION,"instance":desc["instance"],"token":desc["token"],"id":nonce,
-                    "command":command,"value":value},deadline)
-        reply=_receive(sock,deadline)
-    if (not isinstance(reply,dict) or set(reply)!={"id","ok","result"} or reply["id"]!=nonce
-            or reply["ok"] is not True):
+        # The capability never crosses the transport; only its request MAC.
+        _send(sock,_signed(desc["token"],REQUEST_DOMAIN,body),deadline)
+        message=_receive(sock,deadline)
+    reply=_verify(desc["token"],REPLY_DOMAIN,message,REPLY_FIELDS)
+    if (type(reply["v"]) is not int or reply["v"]!=VERSION or
+            any(reply[k]!=body[k] for k in REQUEST_FIELDS) or reply["ok"] is not True):
         raise BridgeError("Comando recusado ou ponte indisponível")
     return _safe_result(command,reply["result"])
 
@@ -238,18 +267,16 @@ class _Activation:
             except (OSError,BridgeError):pass
 
     def authenticate(self,msg):
-        if not isinstance(msg,dict) or set(msg)!={"v","instance","token","id","command","value"}:
+        body=_verify(self.descriptor["token"],REQUEST_DOMAIN,msg,REQUEST_FIELDS)
+        if (type(body["v"]) is not int or body["v"]!=VERSION or not self.valid()
+                or not isinstance(body["instance"],str) or not HEX32.fullmatch(body["instance"])
+                or not hmac.compare_digest(body["instance"],self.descriptor["instance"])
+                or not isinstance(body["id"],str) or not HEX32.fullmatch(body["id"])
+                or body["id"] in self.seen or len(self.seen)>=MAX_REQUESTS):
             raise BridgeError("Recusado")
-        if (type(msg["v"]) is not int or msg["v"]!=VERSION or not self.valid()
-                or not isinstance(msg["instance"],str) or not HEX32.fullmatch(msg["instance"])
-                or not hmac.compare_digest(msg["instance"],self.descriptor["instance"])
-                or not isinstance(msg["token"],str) or not HEX64.fullmatch(msg["token"])
-                or not hmac.compare_digest(msg["token"],self.descriptor["token"])
-                or not isinstance(msg["id"],str) or not HEX32.fullmatch(msg["id"])
-                or msg["id"] in self.seen or len(self.seen)>=MAX_REQUESTS):
-            raise BridgeError("Recusado")
-        _command(msg["command"],msg["value"])
-        self.seen.add(msg["id"])
+        _command(body["command"],body["value"])
+        self.seen.add(body["id"])
+        return body
 
     def run(self):
         try:
@@ -265,7 +292,7 @@ class _Activation:
                     try:
                         if peer[0]!="127.0.0.1":raise BridgeError("Recusado")
                         msg=_receive(client,deadline)
-                        self.authenticate(msg)
+                        msg=self.authenticate(msg)
                         result=queue.Queue(maxsize=1)
                         job=(msg["command"],msg["value"],deadline,result)
                         self.pending.put_nowait(job)
@@ -273,7 +300,8 @@ class _Activation:
                         except queue.Empty:raise TimeoutError()
                         # Terminal stop revokes before returning its final bounded ACK.
                         if reply is not None:
-                            _send(client,{"id":msg["id"],"ok":True,"result":reply},deadline)
+                            response={**msg,"ok":True,"result":reply}
+                            _send(client,_signed(self.descriptor["token"],REPLY_DOMAIN,response),deadline)
                     except Exception:
                         # Invalid auth, replay, malformed input and expired work receive no data.
                         pass
