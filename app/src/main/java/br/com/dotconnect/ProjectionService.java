@@ -69,7 +69,8 @@ public final class ProjectionService extends Service {
     private byte[] row;
     private volatile RemoteViewer viewer;
     private final TeardownBarrier teardown=new TeardownBarrier();
-    private boolean foregroundStarted,selfStopIssued,destroying,destroyed,ownsSession;
+    private boolean foregroundStarted,selfStopIssued,destroying,destroyed,ownsSession,foregroundRemovalFailed;
+    private String stopRequestedReason;
     private final Runnable teardownWarning=new Runnable(){public void run(){
         if(!teardown.ready())warnTeardown("Encerramento ainda não confirmado. Se persistir, force a parada do Dot Connect.");
     }};
@@ -255,7 +256,7 @@ public final class ProjectionService extends Service {
     }
     private void endSession(String reason){
         if(finishing)return;
-        finishing=true;lastStopReason=reason;Log.i(TAG,reason);
+        finishing=true;stopRequestedReason=reason;lastStopReason=reason;Log.i(TAG,reason);
         GATE.stop();revokeImmediately();
         remoteConnected=false;remoteRequested=false;
         if(main!=null){main.removeCallbacks(expiry);main.removeCallbacks(monitor);}
@@ -317,7 +318,12 @@ public final class ProjectionService extends Service {
     private void captureClosed(boolean result){
         captureHandler=null;captureWorker=null;
         teardown.acknowledge(TeardownBarrier.Resource.CAPTURE,result);
-        // Projection stop must happen after the capture owner's attempt, not while reading a buffer.
+        // Only a confirmed closure permits stopping projection; if the owner post failed,
+        // native resources may still be in flight. Do not touch projection in that case.
+        if(!result||!teardown.mayStopProjection()){
+            teardown.acknowledge(TeardownBarrier.Resource.PROJECTION,false);
+            maybeCompleteTeardown();return;
+        }
         boolean projectionClosed=true;
         if(projection!=null){
             try{projection.unregisterCallback(callback);}catch(RuntimeException e){Log.w(TAG,"Falha ao remover callback: "+e.getClass().getSimpleName());}
@@ -360,6 +366,7 @@ public final class ProjectionService extends Service {
         if(!teardown.ready())return;
         if(main!=null)main.removeCallbacks(teardownWarning);
         if(destroyed){
+            lastStopReason=foregroundRemovalFailed?"Recursos liberados; remoção explícita do indicador falhou; serviço encerrado.":stopRequestedReason+" (recursos liberados)";
             if(activeService==this)activeService=null;
             GATE.completed(true);return;
         }
@@ -367,7 +374,7 @@ public final class ProjectionService extends Service {
         selfStopIssued=true;
         try{
             if(foregroundStarted){stopForeground(STOP_FOREGROUND_REMOVE);foregroundStarted=false;}
-        }catch(RuntimeException e){Log.w(TAG,"Falha ao remover foreground: "+e.getClass().getSimpleName());}
+        }catch(RuntimeException e){foregroundRemovalFailed=true;lastStopReason="Recursos liberados; Android não confirmou remoção explícita do indicador.";Log.w(TAG,"Falha ao remover foreground: "+e.getClass().getSimpleName());}
         try{stopSelf();}catch(RuntimeException e){warnTeardown("Recursos liberados, mas Android não confirmou encerramento do serviço.");}
     }
     @Override public void onDestroy(){

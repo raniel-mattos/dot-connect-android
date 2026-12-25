@@ -8,6 +8,7 @@ final class TeardownBarrier {
         int index=resource.ordinal();
         if(outcomes[index]==0)outcomes[index]=closed?1:-1;
     }
+    synchronized boolean mayStopProjection(){return outcomes[Resource.CAPTURE.ordinal()]==1;}
     synchronized boolean ready(){
         for(int outcome:outcomes)if(outcome!=1)return false;
         return true;

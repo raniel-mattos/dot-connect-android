@@ -9,7 +9,7 @@ Aplicativo independente de visualização consentida da tela do próprio telefon
 Teste físico v0.3.1 confirmou captura estável enquanto outro aplicativo era usado, mas o encerramento apresentou falha Java (ApplicationExitInfo código 4). A classe/stack real da falha não foi obtida; não há causa comprovada. Este hotfix não muda FPS, resolução, protocolo ou controles.
 
 - O botão Encerrar revoga imediatamente a sessão, invalida o quadro, aborta TCP bruto e solicita teardown assíncrono; não chama stopService diretamente.
-- Reader/display encerram na thread de captura, wrapper TLS encerra na thread de transporte, e MediaProjection no main após resposta da captura. Nenhuma espera/join da rede na UI; serviço só sai do foreground e para após confirmação dos três recursos, sem repetir teardown no onDestroy.
+- Reader/display encerram na thread de captura, wrapper TLS encerra na thread de transporte, e MediaProjection no main somente após confirmação bem-sucedida da captura; erro ou post não confirmado impede tocar a projeção. Nenhuma espera/join da rede na UI; serviço só sai do foreground e para após confirmação dos três recursos, sem repetir teardown no onDestroy.
 - Falha de fechamento mantém STOPPING, impede novo compartilhamento; indicador/status explicam se encerramento não foi confirmado. Não é possível recuperar bytes já escritos.
 - Diagnóstico local opcional (desligado por padrão): classe de exceção, data e no máximo três frames próprios sanitizados, sem mensagem, trace completo, imagens, credenciais ou envio. Usuário pode ativar e apagar pelo botão Diagnóstico.
 - Testes automatizados da barreira de teardown e saneamento dos diagnósticos; homologação física de Encerrar ainda necessária.
