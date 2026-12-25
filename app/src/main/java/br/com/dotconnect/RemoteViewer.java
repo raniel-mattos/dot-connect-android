@@ -18,16 +18,8 @@ final class RemoteViewer {
     private DataInputStream in;
     private DataOutputStream out;
     RemoteViewer(String ip,String fingerprint,String token) {
-        if(!privateIp(ip)||!fingerprint.matches("[0-9a-fA-F]{64}")||!token.matches("[0-9a-f]{64}"))
-            throw new IllegalArgumentException("Dados de pareamento inválidos");
-        this.ip=ip; this.fingerprint=fingerprint.toLowerCase(java.util.Locale.ROOT); this.token=token;
-    }
-    static boolean privateIp(String ip) {
-        String[] p=ip.split("\\.",-1);
-        if(p.length!=4)return false;
-        int[] n=new int[4];
-        for(int i=0;i<4;i++){if(!p[i].matches("0|[1-9][0-9]{0,2}"))return false;n[i]=Integer.parseInt(p[i]);if(n[i]>255)return false;}
-        return n[0]==10 || (n[0]==172 && n[1]>=16 && n[1]<=31) || (n[0]==192 && n[1]==168);
+        PairingCode code=PairingCode.manual(ip,fingerprint,token);
+        this.ip=code.ip;this.fingerprint=code.pin;this.token=code.token;
     }
     boolean expired(){return SystemClock.elapsedRealtime()-lastAck>10000L;}
     void connect() throws Exception {

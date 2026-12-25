@@ -1,0 +1,14 @@
+DOT CONNECT 0.3 — PILOTO PRIVADO
+
+1. Extraia todo o ZIP no seu PC. Execute ABRIR_VISUALIZADOR.bat ou python viewer.py.
+2. Confira a rede detectada. Clique Gerar QR.
+3. No telefone, instale 0.3 por cima de 0.2 (não desinstale).
+4. Escanear QR do PC > permitir câmera > aponte para seu próprio QR.
+5. Confirme o IP, autorize o Android. Abra uma tela pública de teste.
+6. Encerre no PC ou telefone; teste bloqueio, desconexão e cancelamento.
+
+Requer Python 3.9+ com Tkinter e OpenSSL (Git for Windows costuma incluí-lo).
+Não exponha portas públicas, não mostre senhas, OTP, finanças ou dados de terceiros.
+QR de uso único dura 5 min. Sessão máxima 15 min. Apenas visualização.
+Se câmera indisponível, use pareamento manual; os dados ficam ocultos até pedir.
+Não desinstale se assinatura incompatível.

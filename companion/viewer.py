@@ -1,5 +1,10 @@
 """Private LAN, attended, view-only Dot Connect desktop companion."""
 import base64
+import json
+import os
+import shutil
+import sys
+import re
 import hashlib
 import hmac
 import ipaddress
@@ -17,6 +22,9 @@ from pathlib import Path
 PORT = 43871
 MAX_FRAME = 1024 * 1024
 MAX_SESSION = 15 * 60
+PAIR_WINDOW = 5 * 60
+QR_WHEEL="qrcode-8.2-py3-none-any.whl"
+QR_SHA256="16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f"
 NETWORKS = tuple(ipaddress.ip_network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 def private_ip(value):
@@ -25,6 +33,70 @@ def private_ip(value):
         return any(ip in network for network in NETWORKS)
     except ValueError:
         return False
+
+def normalize_networks(rows):
+    seen=set(); out=[]
+    for label, ip in rows:
+        if private_ip(ip) and ip not in seen:
+            seen.add(ip);out.append((str(label),ip))
+    return out
+
+def detect_networks():
+    rows=[]
+    try:
+        if os.name=="nt":
+            cmd=["powershell.exe","-NoProfile","-NonInteractive","-Command",
+                 "Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.AddressState -eq 'Preferred'} | Select-Object InterfaceAlias,IPAddress | ConvertTo-Json -Compress"]
+            raw=subprocess.run(cmd,capture_output=True,text=True,timeout=5,check=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout.strip()
+            records=json.loads(raw) if raw else []
+            if isinstance(records,dict): records=[records]
+            rows=[(x.get("InterfaceAlias","Rede"),x.get("IPAddress","")) for x in records]
+        elif shutil.which("ip"):
+            raw=subprocess.run(["ip","-j","-4","address","show","up"],capture_output=True,text=True,timeout=3,check=True).stdout
+            for interface in json.loads(raw):
+                for addr in interface.get("addr_info",[]):
+                    rows.append((interface.get("ifname","Rede"),addr.get("local","")))
+        else:
+            rows=[("Rede",x[4][0]) for x in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)]
+    except (OSError,ValueError,TypeError,subprocess.SubprocessError):
+        pass
+    return normalize_networks(rows)
+
+def default_network(rows):
+    wifi=[row for row in rows if re.search(r"(?i)wifi|wi-fi|wireless|wlan|^wl",row[0])]
+    if len(wifi)==1:return wifi[0]
+    return rows[0] if len(rows)==1 else None
+
+def openssl_executable():
+    found=shutil.which("openssl")
+    if found:return found
+    if os.name=="nt":
+        for var in ("ProgramFiles","ProgramFiles(x86)"):
+            root=os.environ.get(var)
+            if root:
+                candidate=Path(root)/"Git"/"usr"/"bin"/"openssl.exe"
+                if candidate.is_file():return str(candidate)
+    raise FileNotFoundError("OpenSSL não encontrado")
+
+def pairing_payload(ip,pin,token):
+    if not private_ip(ip) or not re.fullmatch(r"[0-9a-f]{64}",pin or "") or not re.fullmatch(r"[0-9a-f]{64}",token or ""):
+        raise ValueError("pareamento inválido")
+    return f"dotconnect:1:{ip}:{pin}:{token}"
+
+def qr_matrix(payload):
+    base=Path(__file__).resolve().parent
+    wheel=next((x for x in (base/"vendor"/QR_WHEEL,base.parent/"deps"/QR_WHEEL) if x.is_file()),None)
+    if wheel is None or hashlib.sha256(wheel.read_bytes()).hexdigest()!=QR_SHA256:
+        raise RuntimeError("Biblioteca QR ausente ou inválida")
+    if str(wheel) not in sys.path:sys.path.insert(0,str(wheel))
+    import qrcode
+    if not str(qrcode.__file__).startswith(str(wheel)+os.sep):
+        # zipimport may use forward slashes on Windows.
+        if not str(qrcode.__file__).replace("\\","/").startswith(str(wheel).replace("\\","/")+"/"):
+            raise RuntimeError("Origem QR inválida")
+    q=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M,border=4)
+    q.add_data(payload);q.make(fit=True)
+    return q.get_matrix()
 
 def receive_exact(sock, count, deadline):
     chunks = bytearray()
@@ -67,6 +139,7 @@ class Session:
         self.ip = ip
         self.token = secrets.token_hex(32)
         self.fingerprint = None
+        self.pair_deadline = 0.0
         self.stop_event = threading.Event()
         self.frames = queue.Queue(maxsize=1)
         self.events = queue.Queue()
@@ -80,6 +153,7 @@ class Session:
 
     def stop(self):
         self.stop_event.set()
+        self.token = ""
         with self.lock:
             for sock in (self.client, self.listener):
                 if sock is not None:
@@ -99,7 +173,7 @@ class Session:
         try:
             with tempfile.TemporaryDirectory(prefix="dot-connect-tls-") as temp:
                 cert, key = Path(temp)/"cert.pem", Path(temp)/"key.pem"
-                subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                subprocess.run([openssl_executable(), "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-keyout", str(key), "-out", str(cert), "-days", "1",
                     "-subj", "/CN=Dot Connect attended viewer"], check=True,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
@@ -114,7 +188,8 @@ class Session:
                         self.listener = listener
                     listener.bind((self.ip, PORT))
                     listener.listen(1)
-                    listener.settimeout(120)
+                    listener.settimeout(PAIR_WINDOW)
+                    self.pair_deadline=time.monotonic()+PAIR_WINDOW
                     self.events.put(("pair", None))
                     raw, peer = listener.accept()
                     with raw:
@@ -131,7 +206,7 @@ class Session:
                                 self.client = tls
                             tls.do_handshake()
                             deadline = time.monotonic() + MAX_SESSION
-                            pair(tls, self.token, min(deadline, time.monotonic()+5))
+                            pair(tls, self.token, min(self.pair_deadline, time.monotonic()+5))
                             self.token = ""
                             self.events.put(("connected", None))
                             while not self.stop_event.is_set():
@@ -157,18 +232,26 @@ class Viewer:
         self.root.configure(bg="#121212")
         self.session = None
         self.photo = None
-        self.ip = tk.Entry(root, width=30)
+        self.networks=detect_networks()
+        self.choices={f"{label} — {ip}":ip for label,ip in self.networks}
+        self.ip=ttk.Combobox(root,values=list(self.choices),width=46)
+        choice=default_network(self.networks)
+        if choice:self.ip.set(f"{choice[0]} — {choice[1]}")
         self.ip.pack(padx=12,pady=8)
-        self.status = tk.Label(root, text="Informe o IPv4 privado deste PC.", bg="#121212", fg="#e6e6e6")
+        self.status=tk.Label(root,text="Rede detectada." if choice else "Escolha a rede ou digite o IPv4 privado.",bg="#121212",fg="#e6e6e6")
         self.status.pack()
-        self.pair_info = tk.Text(root, height=5, width=76, bg="#202020", fg="#ffffff")
-        self.pair_info.pack(padx=12,pady=8)
-        self.pair_info.config(state="disabled")
-        self.start_button = tk.Button(root, text="Aguardar pareamento (2 min)", command=self.start)
+        self.qr_canvas=tk.Canvas(root,width=450,height=450,bg="#121212",highlightthickness=0)
+        self.manual_button=tk.Button(root,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
+        self.manual_button.pack(pady=5)
+        self.pair_info=tk.Text(root,height=5,width=76,bg="#202020",fg="#ffffff",state="disabled")
+        self.start_button=tk.Button(root,text="Gerar QR (5 min)",command=self.start)
         self.start_button.pack()
         tk.Button(root,text="Encerrar",command=self.stop).pack()
-        self.image = tk.Label(root,bg="#121212")
+        self.image=tk.Label(root,bg="#121212")
         self.image.pack(padx=12,pady=8)
+        self.manual_visible=False
+        self.qr_ready=False
+        self.last_error=None
         self.root.protocol("WM_DELETE_WINDOW",self.close)
         self.root.after(100,self.refresh)
 
@@ -180,16 +263,43 @@ class Viewer:
 
     def start(self):
         if self.session is not None: return
-        try: self.session=Session(self.ip.get().strip())
+        try: self.session=Session(self.choices.get(self.ip.get().strip(),self.ip.get().strip()))
         except ValueError:
             self.status.config(text="IPv4 privado inválido.")
             return
         self.start_button.config(state="disabled")
+        self.last_error=None;self.qr_ready=False
         self.status.config(text="Preparando certificado temporário…")
         self.session.start()
 
+    def render_qr(self,s):
+        matrix=qr_matrix(pairing_payload(s.ip,s.fingerprint,s.token))
+        self.qr_canvas.delete("all")
+        scale=max(1,440//len(matrix));size=scale*len(matrix);offset=(450-size)//2
+        self.qr_canvas.create_rectangle(offset,offset,offset+size,offset+size,fill="white",outline="")
+        for y,row in enumerate(matrix):
+            for x,on in enumerate(row):
+                if on:self.qr_canvas.create_rectangle(offset+x*scale,offset+y*scale,offset+(x+1)*scale,offset+(y+1)*scale,fill="black",outline="")
+        self.qr_canvas.pack(padx=8,pady=8)
+        self.qr_ready=True
+
+    def toggle_manual(self):
+        s=self.session
+        if not s or s.stop_event.is_set() or not s.token or not s.fingerprint:return
+        if self.manual_visible:
+            self.pair_info.pack_forget();self.text("");self.manual_visible=False
+            self.manual_button.config(text="Mostrar dados manuais")
+        else:
+            self.text(f"IP: {s.ip}\nCertificado: {s.fingerprint}\nCódigo único: {s.token}")
+            self.pair_info.pack(padx=12,pady=8);self.manual_visible=True
+            self.manual_button.config(text="Ocultar dados manuais")
+
+    def clear_pairing(self):
+        self.text("");self.pair_info.pack_forget();self.qr_canvas.delete("all");self.qr_canvas.pack_forget()
+        self.manual_visible=False;self.qr_ready=False;self.manual_button.config(state="disabled",text="Mostrar dados manuais")
+
     def clear(self):
-        self.text("")
+        self.clear_pairing()
         self.image.config(image="")
         self.photo=None
 
@@ -210,19 +320,27 @@ class Viewer:
                 try: event, detail = s.events.get_nowait()
                 except queue.Empty: break
                 if event=="pair" and not s.stop_event.is_set():
-                    self.status.config(text="Insira os dados no telefone de confiança. Não encaminhe.")
-                    self.text(f"IP: {s.ip}\nCertificado: {s.fingerprint}\nCódigo único: {s.token}")
+                    self.manual_button.config(state="normal")
+                    try:self.render_qr(s)
+                    except (ValueError,RuntimeError,ImportError,tk.TclError):
+                        self.status.config(text="QR indisponível; use dados manuais.")
+                        # Manual disclosure requires the owner to press the button.
                 elif event=="connected" and not s.stop_event.is_set():
-                    self.text("")
+                    self.clear_pairing()
                     self.status.config(text="● Visualização ativa • sem gravação")
                 elif event=="error":
-                    self.status.config(text="Falha de conexão: "+detail)
+                    self.last_error=detail;self.status.config(text="Falha de conexão: "+detail)
                 elif event=="ended":
                     self.clear()
-                    self.status.config(text="Sessão encerrada. Gere outro pareamento para reconectar.")
+                    self.status.config(text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR.")
                     self.session=None
                     self.start_button.config(state="normal")
             if self.session is s and not s.stop_event.is_set():
+                if s.token and s.pair_deadline:
+                    remaining=max(0,int(s.pair_deadline-time.monotonic()))
+                    self.status.config(text=f"{'Escaneie no telefone' if self.qr_ready else 'QR indisponível; dados manuais'} • {remaining//60:02d}:{remaining%60:02d}")
+                    if remaining<=0:self.stop()
+                elif not s.token:self.clear_pairing()
                 try:
                     data=s.frames.get_nowait()
                     self.photo=tk.PhotoImage(data=base64.b64encode(data),format="png")
@@ -234,6 +352,12 @@ class Viewer:
 
 if __name__ == "__main__":
     import tkinter as tk
+    from tkinter import ttk
     window=tk.Tk()
+    style=ttk.Style(window)
+    style.theme_use("clam")
+    style.configure("TCombobox",fieldbackground="#202020",background="#282828",foreground="#e6e6e6")
+    window.option_add("*TCombobox*Listbox.background","#202020")
+    window.option_add("*TCombobox*Listbox.foreground","#e6e6e6")
     Viewer(window)
     window.mainloop()
