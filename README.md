@@ -25,7 +25,7 @@ Os PRs [#1–#10](https://github.com/raniel-mattos/dot-connect-android/pulls?q=i
 
 ### Próximas versões em investigação (não implementadas)
 
-- **Android 0.4.4 — ponte de ações do Dot:** não há interface de invocação direta confirmada para este assistente e este telefone. Plugins MCP locais podem ser usados em ambientes desktop compatíveis; isso não comprova integração com um Dot pessoal por celular. O protocolo interno do scrcpy não é API pública estável.
+- **Fase 0.4.4 — ponte de ações do Dot:** não há interface de invocação direta confirmada para este assistente e este telefone. Plugins MCP locais podem ser usados em ambientes desktop compatíveis; isso não comprova integração com um Dot pessoal por celular. O protocolo interno do scrcpy não é API pública estável. Esta proposta acrescenta apenas a ponte CLI de estado, tela cheia e parada no desktop 0.5.1, descrita abaixo; não é a implementação Android de entrada geral.
 - **Android 0.4.5 — controle sem Depuração sem fio:** em estudo. MediaProjection apenas captura; a automação global por Accessibility não garante exclusão de telas de credenciais ou permissões. Não há serviço de acessibilidade, ADB arbitrário, API pública de controle ou acesso desassistido implementado. Não confundir pesquisa com release.
 - Melhorias de FPS da captura do APK permanecem propostas; o limite de 15/20 fps do controle local desktop é uma configuração do scrcpy, não uma medida de FPS real e não altera o alvo inicial H.264 do APK.
 
@@ -97,3 +97,28 @@ Dependências oficiais: ZXing 3.5.3 (Apache-2.0, licença/NOTICE no APK); qrcode
 - [Computadores e apps no Dot](https://learn.chatgpt.com/docs/dots/computers-and-apps) e [MCP em ambientes compatíveis](https://learn.chatgpt.com/docs/extend/mcp).
 - [MediaProjection no Android](https://developer.android.com/media/grow/media-projection), [AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) e [Computer Control no Android](https://developer.android.com/ai/computer-control).
 - [scrcpy oficial](https://github.com/Genymobile/scrcpy), [protocolo interno de desenvolvimento](https://github.com/Genymobile/scrcpy/blob/master/doc/develop.md) e [modo OTG](https://github.com/Genymobile/scrcpy/blob/master/doc/otg.md).
+
+
+## Fase 0.4.4 — ponte de comandos local (visualizador 0.5.1, proposta em revisão)
+
+O APK Android permanece 0.4.3 (código 9); não há atualização Android nesta etapa.
+O desktop acrescenta uma interface de comandos **limitada ao próprio visualizador**, sem cliques na janela e sem API privada do ChatGPT. Somente após estar com uma sessão de vídeo ou controle local ativa, o proprietário pode autorizar a ponte na barra do visualizador, por até 15 minutos. A autorização da ponte é independente da duração do vídeo e encerra-se automaticamente ao expirar, ao parar ou ao trocar de sessão. Ela não abre nem reinicia sessões.
+
+No PC conectado, dentro da pasta do visualizador, o ponto de entrada previsto é:
+
+```powershell
+python bridge_cli.py status
+python bridge_cli.py fullscreen on
+python bridge_cli.py fullscreen off
+python bridge_cli.py stop
+```
+
+A tela cheia só altera o visor H.264. O comando de parada **solicita** o encerramento pela mesma rotina do botão Encerrar; não afirma que o telefone já concluiu o teardown. Na modalidade de controle manual do scrcpy, apenas consulta de estado e parada estão disponíveis. O usuário pode revogar a ponte a qualquer momento no próprio visualizador; expirar a ponte não interrompe o vídeo autorizado.
+
+O canal usa somente loopback, até 256 requisições por autorização, prazo por requisição de 2 segundos e capacidade aleatória efêmera, não a rede do celular. O protocolo local v2 autentica pedido e resposta com HMAC-SHA256 em domínios distintos, vinculados à versão, instância, nonce, comando, valor e resultado. A capacidade nunca é transmitida no socket. Um descritor antigo apontando para outro processo na porta reutilizada não permite a esse processo forjar sucesso; descritores v1 são recusados. No Windows a capacidade é protegida pela conta local (DPAPI); não é autenticação exclusiva do Dot. Processos da mesma conta Windows que tenham acesso à capacidade podem chamar os comandos permitidos; não habilite a ponte em PC compartilhado ou comprometido. Nunca compartilhe o descritor de autorização. Após encerramento normal ele é removido. Uma interrupção abrupta pode deixar o arquivo criptografado vencido; a nova autorização falha fechada. Confirme primeiro que nenhum visualizador continua aberto, depois remova apenas `%LOCALAPPDATA%\DotConnect\bridge-capability.dpapi` e reabra o visualizador. A ponte não restaura autorização automaticamente. O comando CLI não transporta tela, PIN, dados de pareamento, credenciais ou texto de aplicativos. Não permite toque, digitação, shell, ADB, downloads, controle de outros apps nem execução arbitrária.
+
+Não existe interface nativa de registro desse comando na sessão de voz de um Dot pessoal confirmada. A alternativa é invocação local por uma tarefa autorizada no PC conectado, se a capacidade de execução estiver disponível. Não foi validado controle de jogo, navegação Android ou ação real por voz; isso exige uma integração documentada e autorização explícita, e não é apresentado como funcional nesta fase. Os recursos de controle manual scrcpy e visualização H.264 permanecem separados. Nenhum serviço externo, relay, captura oculta, ou mudança de permissões Android foi acrescentado.
+
+Referências: [computadores e apps do Dot](https://learn.chatgpt.com/docs/dots/computers-and-apps), [MCP personalizado no ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [protocolo interno scrcpy](https://github.com/Genymobile/scrcpy/blob/master/doc/develop.md).
+
+Validação desta proposta: 57 testes Python no Linux (56 aprovados e um teste DPAPI exclusivo do Windows ignorado), manifesto inalterado; no PC Windows, 16 testes isolados aprovaram DPAPI, descritor sem capacidade em texto claro, CLI real sobre loopback, resposta forjada por endpoint falso com capacidade antiga, MAC refletido no domínio incorreto, resposta alterada, replay, expiração e revogação, e o handler real do visualizador com Tk simulado. O teste Windows não abriu o visualizador instalado, não operou o telefone/ADB nem validou a chamada por voz do Dot. Nenhuma homologação física desta fase foi realizada.

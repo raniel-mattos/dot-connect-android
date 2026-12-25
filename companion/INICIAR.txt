@@ -20,3 +20,24 @@ O botão Controle local usa apenas aparelhos cujo ADB sem fio já foi autorizado
 Clique Controle local, escolha o aparelho correto na lista (nenhum é escolhido automaticamente), resolução máxima 720/960/1080 e 15/20 quadros por segundo, e clique Abrir controle. Leia e confirme o aviso. O scrcpy abre em janela separada e permite controle de ponteiro em todo o aparelho escolhido, não apenas no Dot Connect. Teclado do PC é opcional, desmarcado inicialmente; marque explicitamente para digitação manual e confirme o modo no aviso. Áudio e gamepad são desativados.
 A confiança ADB pode persistir depois da sessão: revogue o pareamento/desative a Depuração sem fio nas configurações Android quando não precisar. A sincronização automática da área de transferência é desativada; não use atalhos manuais de clipboard nem arraste arquivos para a janela, pois tais funções podem transferir dados.
 Não abra senhas, OTP, pagamentos nem informações de terceiros no controle. Encerrar na janela Dot Connect e fechar a janela de controle encerram somente o processo próprio. O Dot Connect aguarda a parada confirmada antes de abrir outro modo; se houver erro, tente Encerrar novamente. Não use os modos simultaneamente.
+
+
+PONTE LOCAL (visualizador 0.5.1, fase 0.4.4, APK inalterado)
+Após iniciar e autorizar a sessão normalmente, clique Autorizar ponte local.
+Confirme o escopo e prazo de 15 minutos. O botão mostra a autorização ativa; clique
+para revogar. A ponte também termina ao encerrar ou trocar a sessão.
+Na pasta do visualizador (PowerShell ou executor autorizado no PC):
+  python bridge_cli.py status
+  python bridge_cli.py fullscreen on
+  python bridge_cli.py fullscreen off
+  python bridge_cli.py stop
+Tela cheia atua só no visor H.264. Stop solicita o encerramento; confira o estado
+no PC e no telefone. Nunca inicia sessão, toca no telefone, digita, executa shell,
+usa ADB ou acessa credenciais. Não é integração nativa com o Dot móvel.
+A capacidade local fica protegida pela conta Windows, não por identidade do Dot;
+outros processos da mesma conta podem chamar o escopo autorizado. Use apenas seu
+PC confiável. A expiração da ponte não encerra o vídeo.
+
+O protocolo local v2 verifica HMAC-SHA256 de ambos os lados; a capacidade de
+sessão não passa no socket. Um processo diferente na porta de um descritor
+antigo não consegue forjar resposta autenticada. Descritores v1 são rejeitados.
