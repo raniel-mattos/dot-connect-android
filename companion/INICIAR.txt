@@ -1,14 +1,15 @@
-DOT CONNECT VISUALIZADOR PC 0.3.1 — PILOTO PRIVADO
+DOT CONNECT — Visualizador privado 0.4 H.264
 
-1. Extraia todo o ZIP no seu PC. Execute ABRIR_VISUALIZADOR.bat ou python viewer.py.
-2. Aguarde a rede aparecer automaticamente. A rota local pode aparecer primeiro; o Wi-Fi físico é confirmado em segundo plano. Se houver várias redes, escolha a correta. Clique Gerar QR.
-3. No telefone, mantenha o APK 0.3.x instalado (não desinstale).
-4. Escanear QR do PC > permitir câmera > aponte para seu próprio QR.
-5. Confirme o IP, autorize o Android. Abra uma tela pública de teste.
-6. Encerre no PC ou telefone; teste bloqueio, desconexão e cancelamento.
+1. Instale/extraia o pacote completo do visualizador 0.4 em uma pasta local. A versão 0.3 não é compatível com o protocolo 2.
+2. Use Python 3.12 ou superior x64 regular, Tkinter, OpenSSL (ou Git for Windows) e os wheels oficiais incluídos. Não é necessário instalar bibliotecas globalmente.
+3. Abra ABRIR_VISUALIZADOR.bat. Escolha a rede privada do próprio PC (Wi-Fi preferido) e clique em Gerar QR.
+4. No celular com Dot Connect 0.4, escaneie o QR e permita a captura de tela explicitamente. Confirme na tela do PC.
+5. Para interromper, clique Encerrar ou revogue a captura no celular. O quadro mostrado é descartado. Não há entrada remota, gravação ou conexão automática.
+6. Um QR vale por 5 minutos/um pareamento. Sessão limitada a 15 minutos. Se houver falha ou desconexão, encerre e gere um novo QR.
+7. Erros de protocolo/decoder são fail-closed: encerra-se a sessão. Não tente desabilitar pin TLS, token ou controles de consentimento.
+8. A transmissão usa AVC/H.264 de baixa latência, dependente do suporte do aparelho; latência real precisa ser medida no hardware. Nenhuma gravação é produzida.
 
-Requer Python 3.9+ com Tkinter e OpenSSL (Git for Windows costuma incluí-lo).
-Não exponha portas públicas, não mostre senhas, OTP, finanças ou dados de terceiros.
-QR de uso único dura 5 min. Sessão máxima 15 min. Apenas visualização.
-Se câmera indisponível, use pareamento manual; os dados ficam ocultos até pedir.
-Não desinstale se assinatura incompatível.
+Dependências do visualizador: qrcode 8.2, PyAV 19.1.0 oficiais, wheel verificado por SHA-256.
+PyAV importa a partir de uma pasta temporária de dependências; não contém quadros nem segredos.
+
+DEPENDÊNCIA: confirme que vendor contém av-19.1.0-cp312-abi3-win_amd64.whl original do PyPI (SHA256 em DEPENDENCIAS.txt), além do wheel qrcode. Não use o visualizador v0.3. Nenhum download durante pareamento.

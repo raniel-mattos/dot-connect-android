@@ -5,12 +5,11 @@ import java.net.*;
 import java.security.*;
 import java.security.cert.*;
 import javax.net.ssl.*;
-import android.graphics.Bitmap;
 import android.os.SystemClock;
 
 /** One explicitly paired, authenticated viewer; never accepts remote commands. */
 final class RemoteViewer {
-    static final int PORT=43871, MAX_FRAME=1024*1024;
+    static final int PORT=43871;
     final String ip, fingerprint, token;
     private final TransportSockets sockets=new TransportSockets();
     private volatile long lastAck=SystemClock.elapsedRealtime();
@@ -22,7 +21,7 @@ final class RemoteViewer {
     }
     boolean expired(){return SystemClock.elapsedRealtime()-lastAck>10000L;}
     void connect(ShareGuard.Permit permit) throws Exception {
-        if(sockets.isClosed()||!permit.allowed())throw new FrameTransport.Revoked();
+        if(sockets.isClosed()||!permit.allowed())throw new VideoTransport.Revoked();
         X509TrustManager trust=new X509TrustManager(){
             public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
             public void checkClientTrusted(X509Certificate[] c,String a)throws CertificateException{throw new CertificateException("Client trust unsupported");}
@@ -45,23 +44,16 @@ final class RemoteViewer {
         java.util.ArrayList<String> protocols=new java.util.ArrayList<>();
         for(String p:tls.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))protocols.add(p);
         tls.setEnabledProtocols(protocols.toArray(new String[0]));tls.setSoTimeout(5000);tls.startHandshake();
-        if(sockets.isClosed()||!permit.allowed()){abort();throw new FrameTransport.Revoked();}
+        if(sockets.isClosed()||!permit.allowed()){abort();throw new VideoTransport.Revoked();}
         in=new DataInputStream(tls.getInputStream());out=new DataOutputStream(tls.getOutputStream());
-        if(sockets.isClosed()||!permit.allowed()){abort();throw new FrameTransport.Revoked();}
-        out.write(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII));out.flush();
-        if(in.readUnsignedByte()!=1)throw new IOException("Pairing rejected");
+        if(sockets.isClosed()||!permit.allowed()){abort();throw new VideoTransport.Revoked();}
+        VideoTransport.handshake(out,in,token,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});
         lastAck=SystemClock.elapsedRealtime();
     }
-    void send(Bitmap frame,final ShareGuard.Permit permit)throws IOException {
-        if(sockets.isClosed()||out==null||!permit.allowed())throw new FrameTransport.Revoked();
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        if(!frame.compress(Bitmap.CompressFormat.PNG,100,bytes))throw new IOException("Encoding failed");
-        byte[] payload=bytes.toByteArray();
-        if(payload.length==0||payload.length>MAX_FRAME)throw new IOException("Frame size exceeded");
-        // Revalidate after potentially long PNG compression, before header/payload writes.
-        try{FrameTransport.send(out,in,payload,new ShareGuard.Permit(){
-            public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}
-        });}catch(FrameTransport.Revoked e){abort();throw e;}
+    void send(int kind,long pts,byte[] payload,final ShareGuard.Permit permit)throws IOException {
+        if(sockets.isClosed()||out==null||!permit.allowed())throw new VideoTransport.Revoked();
+        try{VideoTransport.send(out,in,kind,pts,payload,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});}
+        catch(VideoTransport.Revoked e){abort();throw e;}
         lastAck=SystemClock.elapsedRealtime();
     }
     boolean abort(){return sockets.abort();}
