@@ -11,6 +11,7 @@ final class VideoStats {
     synchronized void dropped(long count){drops=count;}
     synchronized void bitrate(int br){bitrate=br;}
     synchronized void sent(long size,long age,long ack){sent++;bytes+=size;ageSum+=Math.max(0,age);ackSum+=Math.max(0,ack);}
+    synchronized String dimensions(){return width>0&&height>0?width+"×"+height:"preparando";}
     synchronized String summary(long now){
         if(started==0)return "Nenhuma sessão de vídeo registrada.";
         long duration=Math.max(1,now-started);

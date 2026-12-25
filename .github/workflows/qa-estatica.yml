@@ -42,3 +42,7 @@ jobs:
         run: |
           javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/ShareGuard.java app/src/main/java/br/com/dotconnect/DurationMode.java app/src/main/java/br/com/dotconnect/AvcBitstream.java app/src/main/java/br/com/dotconnect/VideoQueue.java app/src/main/java/br/com/dotconnect/VideoTransport.java app/src/main/java/br/com/dotconnect/VideoDispatch.java qa/java/br/com/dotconnect/VideoProtocolTest.java
           java -cp /tmp/dot-gate-test br.com.dotconnect.VideoProtocolTest
+      - name: Testar política de nitidez e histerese de recursos
+        run: |
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/QualityPolicy.java qa/java/br/com/dotconnect/QualityPolicyTest.java
+          java -cp /tmp/dot-gate-test br.com.dotconnect.QualityPolicyTest

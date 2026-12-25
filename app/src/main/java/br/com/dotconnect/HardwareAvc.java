@@ -15,8 +15,8 @@ final class HardwareAvc {
     Surface surface;
     boolean started;
     String name;
-    int width,height,fps,bitrate;
-    void open(int screenWidth,int screenHeight,ShareGuard.Permit permit)throws Exception{
+    int width,height,fps,bitrate,minBitrate;
+    void open(int screenWidth,int screenHeight,int quality,ShareGuard.Permit permit)throws Exception{
         if(Build.VERSION.SDK_INT<29)throw new IllegalStateException("Identificação de encoder hardware exige Android 10+");
         MediaCodecInfo[] infos=new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
         for(MediaCodecInfo info:infos){
@@ -31,15 +31,17 @@ final class HardwareAvc {
             if(!input||baseline==0)continue;
             MediaCodecInfo.VideoCapabilities video=caps.getVideoCapabilities();
             if(video==null)continue;
-            // Select conservative supported size/rate once; no reprojecting or CPU resize.
-            for(int max:new int[]{720,640,540,480}){
+            // Select hardware-capable tier or a lower supported fallback; no CPU resize.
+            for(int max:new int[]{1080,960,720,640,540,480}){
+                if(max>QualityPolicy.maxSide(quality))continue;
                 float ratio=Math.min(1f,max/(float)Math.max(screenWidth,screenHeight));
                 int w=(Math.max(video.getWidthAlignment(),Math.round(screenWidth*ratio))/video.getWidthAlignment())*video.getWidthAlignment();
                 int h=(Math.max(video.getHeightAlignment(),Math.round(screenHeight*ratio))/video.getHeightAlignment())*video.getHeightAlignment();
                 for(int rate:new int[]{15,12,10}){
                     if(!permit.allowed())throw new IllegalStateException("Sessão encerrada");
                     try{if(!video.areSizeAndRateSupported(w,h,rate))continue;}catch(RuntimeException e){continue;}
-                    int target=Math.min(1500000,Math.max(400000,(int)(w*(long)h*rate*0.32)));
+                    if(video.getBitrateRange().getLower()>QualityPolicy.bitrateCap(max))continue;
+                    int target=Math.min(QualityPolicy.bitrateCap(max),Math.max(400000,(int)(w*(long)h*rate*0.40)));
                     target=video.getBitrateRange().clamp(target);
                     try{
                         MediaFormat format=MediaFormat.createVideoFormat(MIME,w,h);
@@ -57,7 +59,7 @@ final class HardwareAvc {
                         codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
                         surface=codec.createInputSurface();codec.start();started=true;
                         if(!permit.allowed())throw new IllegalStateException("Sessão encerrada");
-                        name=info.getName();width=w;height=h;fps=rate;bitrate=target;return;
+                        name=info.getName();width=w;height=h;fps=rate;bitrate=target;minBitrate=video.getBitrateRange().getLower();return;
                     }catch(Exception e){
                         if(!close())throw new IllegalStateException("Encoder anterior não liberado",e);
                         if(!permit.allowed())throw new IllegalStateException("Sessão encerrada");
@@ -72,6 +74,7 @@ final class HardwareAvc {
         catch(RuntimeException e){return false;}
     }
     boolean adjustBitrate(int value){
+        value=Math.max(value,minBitrate);if(value==bitrate)return true;
         try{Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,value);codec.setParameters(b);bitrate=value;return true;}
         catch(RuntimeException e){return false;}
     }

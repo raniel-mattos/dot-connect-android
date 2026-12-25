@@ -1,15 +1,15 @@
-DOT CONNECT — Visualizador privado 0.4.2 H.264
+DOT CONNECT — Visualizador privado 0.4.3 H.264
 
-1. Instale/extraia o pacote completo do visualizador 0.4.2 em uma pasta local. O protocolo 3 exige aplicativo e visualizador 0.4.2; versões anteriores são rejeitadas.
+1. Instale/extraia o pacote completo do visualizador 0.4.3 em uma pasta local. O protocolo 3 exige aplicativo e visualizador 0.4.2 ou posterior; versões anteriores ao protocolo 3 são rejeitadas.
 2. Use Python 3.12 ou superior x64 regular, Tkinter, OpenSSL (ou Git for Windows) e os wheels oficiais incluídos. Não é necessário instalar bibliotecas globalmente.
-3. Abra ABRIR_VISUALIZADOR.bat. Escolha a rede privada do próprio PC (Wi-Fi preferido) e clique em Gerar QR. A duração padrão é 15 minutos. Somente se quiser uma sessão sem limite de duração, marque a opção antes de gerar QR.
-4. No celular com Dot Connect 0.4.2, escaneie o QR e permita a captura de tela explicitamente. Confirme na tela do PC. O vídeo ocupa a área disponível e acompanha a orientação recebida, sem cortar a imagem. Maximize pela janela ou clique Tela cheia (F11); Esc volta ao tamanho normal. Encerrar permanece sempre acessível. O tamanho da janela não altera o vídeo enviado pelo celular.
+3. Abra ABRIR_VISUALIZADOR.bat. Escolha a rede privada do próprio PC (Wi-Fi preferido) e clique em Gerar QR. A opção “Sem limite de duração” já vem marcada; desmarque se preferir 15 minutos. Confira a duração no botão e clique em Gerar QR para iniciar o pareamento.
+4. No celular com Dot Connect 0.4.3, escaneie o QR e permita a captura de tela explicitamente. Confirme na tela do PC. O vídeo ocupa a área disponível e acompanha a orientação recebida, sem cortar a imagem. Maximize pela janela ou clique Tela cheia (F11); Esc volta ao tamanho normal. Encerrar permanece sempre acessível. O tamanho da janela não altera o vídeo enviado pelo celular.
 5. Para interromper, clique Encerrar ou revogue a captura no celular. O quadro mostrado é descartado. Não há entrada remota, gravação ou conexão automática.
-6. Um QR vale por 5 minutos/um pareamento. O telefone deve aceitar separadamente a opção sem limite de duração, se escolhida no PC. A sessão padrão termina após 15 minutos. A opção sem limite não permite conexão automática, não remove o encerramento local nem a interrupção por perda de comunicação. A cada novo pareamento a opção volta ao padrão. Se houver falha ou desconexão, encerre e gere um novo QR.
+6. Um QR vale por 5 minutos/um pareamento. O telefone deve aceitar separadamente a opção sem limite de duração, se escolhida no PC. Quando a opção é desmarcada, a sessão termina após 15 minutos. A opção sem limite não permite conexão automática, não remove o encerramento local nem a interrupção por perda de comunicação. A cada novo pareamento a opção volta ao padrão sem limite; isso não autoriza a sessão: ainda é necessário gerar um QR e confirmar o compartilhamento no telefone. Se houver falha ou desconexão, encerre e gere um novo QR.
 7. Erros de protocolo/decoder são fail-closed: encerra-se a sessão. Não tente desabilitar pin TLS, token ou controles de consentimento.
 8. A transmissão usa AVC/H.264 de baixa latência, dependente do suporte do aparelho; latência real precisa ser medida no hardware. Nenhuma gravação é produzida.
 
 Dependências do visualizador: qrcode 8.2, PyAV 19.1.0 oficiais, wheel verificado por SHA-256.
 PyAV importa a partir de uma pasta temporária de dependências; não contém quadros nem segredos.
 
-DEPENDÊNCIA: confirme que vendor contém av-19.1.0-cp312-abi3-win_amd64.whl original do PyPI (SHA256 em DEPENDENCIAS.txt), além do wheel qrcode. Não use versões anteriores do visualizador. Nenhum download durante pareamento.
+DEPENDÊNCIA: confirme que vendor contém av-19.1.0-cp312-abi3-win_amd64.whl original do PyPI (SHA256 em DEPENDENCIAS.txt), além do wheel qrcode. Prefira a versão 0.4.3 do visualizador. Nenhum download durante pareamento.
