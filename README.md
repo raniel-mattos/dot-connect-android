@@ -1,8 +1,8 @@
 # Dot Connect — Android/PC
 
-> **Fonte integrada em `main`: APK 0.4.3 (versionCode 9) e visualizador desktop 0.5.0** · Java · MediaProjection · MediaCodec AVC/H.264 · piloto privado, sem release pública de binários.
+> **Fonte integrada em `main`: APK 0.4.5 (versionCode 10, proposta) e visualizador desktop 0.5.1** · Java · MediaProjection · MediaCodec AVC/H.264 · piloto privado, sem release pública de binários.
 
-Aplicativo independente para visualizar consensualmente a tela do próprio telefone. **Não é produto oficial da OpenAI ou do ChatGPT. Não integra o Dot diretamente nem oferece acesso desassistido. O APK é somente visualização, sem gravação/entrada; o desktop 0.5 oferece controle de ponteiro local separado, com scrcpy autorizado.**
+Aplicativo independente para visualizar consensualmente a tela do próprio telefone. **Não é produto oficial da OpenAI ou do ChatGPT. Não integra o Dot diretamente nem oferece acesso desassistido. A captura do APK permanece somente visualização, sem gravação/entrada. O desktop 0.5 oferece controle de ponteiro local separado, com scrcpy autorizado. A proposta APK 0.4.5 acrescenta um modo separado de demonstração manual restrita a três controles fictícios próprios, sem depuração nem serviço de acessibilidade global.**
 
 
 ## Histórico das versões integradas
@@ -26,7 +26,7 @@ Os PRs [#1–#10](https://github.com/raniel-mattos/dot-connect-android/pulls?q=i
 ### Próximas versões em investigação (não implementadas)
 
 - **Fase 0.4.4 — ponte de ações do Dot:** não há interface de invocação direta confirmada para este assistente e este telefone. Plugins MCP locais podem ser usados em ambientes desktop compatíveis; isso não comprova integração com um Dot pessoal por celular. O protocolo interno do scrcpy não é API pública estável. Esta proposta acrescenta apenas a ponte CLI de estado, tela cheia e parada no desktop 0.5.1, descrita abaixo; não é a implementação Android de entrada geral.
-- **Android 0.4.5 — controle sem Depuração sem fio:** em estudo. MediaProjection apenas captura; a automação global por Accessibility não garante exclusão de telas de credenciais ou permissões. Não há serviço de acessibilidade, ADB arbitrário, API pública de controle ou acesso desassistido implementado. Não confundir pesquisa com release.
+- **Android 0.4.5 — demonstração manual sem Depuração sem fio:** MVP restrito em revisão, descrito abaixo. Não é controle geral do telefone. MediaProjection apenas captura; o serviço de Accessibility global não oferece garantia atômica de exclusão de telas sensíveis. Não há serviço global, ADB arbitrário, API pública de controle ou acesso desassistido implementados.
 - Melhorias de FPS da captura do APK permanecem propostas; o limite de 15/20 fps do controle local desktop é uma configuração do scrcpy, não uma medida de FPS real e não altera o alvo inicial H.264 do APK.
 
 ## Visualizador desktop 0.5: controle manual local separado (sem mudança no APK)
@@ -122,3 +122,14 @@ Não existe interface nativa de registro desse comando na sessão de voz de um D
 Referências: [computadores e apps do Dot](https://learn.chatgpt.com/docs/dots/computers-and-apps), [MCP personalizado no ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [protocolo interno scrcpy](https://github.com/Genymobile/scrcpy/blob/master/doc/develop.md).
 
 Validação desta proposta: 57 testes Python no Linux (56 aprovados e um teste DPAPI exclusivo do Windows ignorado), manifesto inalterado; no PC Windows, 16 testes isolados aprovaram DPAPI, descritor sem capacidade em texto claro, CLI real sobre loopback, resposta forjada por endpoint falso com capacidade antiga, MAC refletido no domínio incorreto, resposta alterada, replay, expiração e revogação, e o handler real do visualizador com Tk simulado. O teste Windows não abriu o visualizador instalado, não operou o telefone/ADB nem validou a chamada por voz do Dot. Nenhuma homologação física desta fase foi realizada.
+
+## APK 0.4.5 — demonstração manual restrita, sem depuração (MVP em revisão)
+
+Modo independente, sem vídeo no canal de entrada e sem ligação à ponte de comandos do Dot 0.4.4. O objetivo é validar uma interação humana do PC com nós acessíveis da **própria Activity**: somar, subtrair e alternar um estado fictício. Não oferece mouse/teclado geral, jogos, texto, credenciais, clipboard, permissões, ações de sistema, outros aplicativos ou automação. Para uma Activity própria, `View.performAccessibilityAction(ACTION_CLICK)` é suficiente; não é necessário solicitar o serviço Android de Accessibility, que seria uma permissão ampla. Não altere proteções do Android.
+
+1. No PC, estando em rede privada confiável, abra `python companion/manual_demo.py`. Informe o IPv4 privado efetivamente pertencente ao PC e crie uma sessão. O visualizador usa OpenSSL local e cria certificado e token efêmeros; não faz downloads.
+2. No telefone, escolha **Demonstração manual sem depuração (restrita)**. A captura anterior precisa estar completamente encerrada. Informe IP/PIN SHA-256/token indicados pelo PC, confira o aviso e toque **Autorizar demonstração por 2 minutos**. O telefone conecta-se ao PC na porta fixa TCP 43872; não há servidor de entrada no Android. Não compartilhe os dados do pareamento.
+3. Os três botões do PC chamam apenas os três controles fictícios desta tela. Um indicador local informa a sessão, e o botão **Encerrar imediatamente** revoga o acesso. Sair/perder foco, bloquear, expirar, perder conexão ou receber comando inválido encerra ou recusa a sessão. Não há reconexão automática. O modo usa TLS 1.2/1.3 com certificado pinado e token único, seq crescente, quadros fixos de cinco bytes, limite de taxa, uma ação por vez e ACK. A autorização é independente do vídeo.
+4. O computador e telefone devem permanecer sob controle do proprietário. O protocolo não distingue criptograficamente clique humano de programa malicioso com acesso ao PC e ao token; por isso não há API de agente, e o conjunto permitido é fixo e inofensivo, sem acesso a outros apps. Um endereço RFC1918 não é prova de isolamento da LAN. Não há armazenamento de vídeo, tela, logs de ações ou dados; a demonstração não opera dados reais. A chave temporária TLS local é removida na finalização normal.
+
+Limitações: o APK não oferece controle universal sem ADB; o modo independente por scrcpy já autorizado continua sendo o modo manual externo existente. Android 15/XOS e a interação física/overlay precisam de homologação no dispositivo real antes de afirmar compatibilidade. O estado da tela é fictício; não há confirmação de que o APK foi instalado nem teste em telefone real. A revisão automatizada valida o protocolo, as transições, os limites, a estrutura do manifesto e o build **não assinado**. Não distribuir ou instalar antes de auditoria independente e assinatura pelo certificado original.

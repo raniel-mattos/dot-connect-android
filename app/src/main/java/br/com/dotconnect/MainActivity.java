@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
         addText(content,"Ajuste a qualquer momento. Redução automática se o aparelho ou a conexão exigir.",13,MUTED);
         addText(content,"Vídeo H.264 vai diretamente ao visualizador v0.4.2 ou 0.4.3; não há prévia local.",13,MUTED);
         addText(content,"Atalhos",19,GREEN);
+        button(content,"Demonstração manual sem depuração (restrita)",new View.OnClickListener(){public void onClick(View v){afterCaptureStopped(new Runnable(){public void run(){startActivity(new Intent(MainActivity.this,ManualDemoActivity.class));}});}});
         button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openOfficialApp("ChatGPT","com.openai.chatgpt","https://chatgpt.com/");}});
         button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Gmail","com.google.android.gm","https://mail.google.com/");}});
         button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Proton Mail","ch.protonmail.android","https://mail.proton.me/");}});
