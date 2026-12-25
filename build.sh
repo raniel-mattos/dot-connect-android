@@ -8,17 +8,20 @@ trap 'rm -f build/candidate.apk build/candidate.apk.idsig' EXIT
 SDK="${ANDROID_HOME:?Defina ANDROID_HOME}"
 BT="$SDK/build-tools/33.0.2"
 ANDROID_JAR="$SDK/platforms/android-33/android.jar"
+ZXING_JAR="${ZXING_JAR:-deps/zxing-core-3.5.3.jar}"
+test -f "$ZXING_JAR"
+echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $ZXING_JAR" | sha256sum -c -
 rm -rf build/compiled build/classes build/dex build/generated
 mkdir -p build/{compiled,classes,dex,generated}
 "$BT/aapt2" compile --dir app/src/main/res -o build/compiled/resources.zip
-"$BT/aapt2" link --manifest app/src/main/AndroidManifest.xml -I "$ANDROID_JAR" --java build/generated --auto-add-overlay -o build/base.apk build/compiled/resources.zip
+"$BT/aapt2" link --manifest app/src/main/AndroidManifest.xml -I "$ANDROID_JAR" -A app/src/main/assets --java build/generated --auto-add-overlay -o build/base.apk build/compiled/resources.zip
 find app/src/main/java build/generated -name '*.java' > build/sources.list
 if command -v javac >/dev/null 2>&1; then
-  javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -d build/classes @build/sources.list
+  javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -classpath "$ZXING_JAR" -d build/classes @build/sources.list
 else
-  java -jar "${ECJ_JAR:?Defina ECJ_JAR se não houver javac}" -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -proc:none -d build/classes @build/sources.list
+  java -jar "${ECJ_JAR:?Defina ECJ_JAR se não houver javac}" -source 1.8 -target 1.8 -bootclasspath "$ANDROID_JAR" -classpath "$ZXING_JAR" -proc:none -d build/classes @build/sources.list
 fi
-"$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex $(find build/classes -name '*.class')
+"$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex "$ZXING_JAR" $(find build/classes -name '*.class')
 cp build/base.apk build/unsigned.apk
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk

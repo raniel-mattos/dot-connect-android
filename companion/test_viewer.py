@@ -1,8 +1,25 @@
 import socket, struct, threading, time, unittest, tempfile, ssl, subprocess, shutil, hashlib
 from pathlib import Path
-from viewer import private_ip, pair, receive_frame, MAX_FRAME
+from viewer import private_ip, pair, receive_frame, MAX_FRAME, PAIR_WINDOW, pairing_payload, qr_matrix, normalize_networks, default_network
 
 class ProtocolTest(unittest.TestCase):
+    def test_network_choice(self):
+        rows=normalize_networks([("Ethernet","192.168.1.2"),("Wi-Fi","192.168.1.3"),("Duplicate","192.168.1.3"),("Public","8.8.8.8")])
+        self.assertEqual(len(rows),2)
+        self.assertEqual(default_network(rows),("Wi-Fi","192.168.1.3"))
+        self.assertIsNone(default_network([("Ethernet","192.168.1.2"),("VPN","10.0.0.1")]))
+        self.assertIsNone(default_network([("Wi-Fi","192.168.1.2"),("Wi-Fi 2","192.168.1.3")]))
+        self.assertEqual(default_network([("Ethernet","10.0.0.1")]),("Ethernet","10.0.0.1"))
+    def test_pairing_payload_and_matrix(self):
+        payload=pairing_payload("192.168.1.236","a"*64,"b"*64)
+        self.assertEqual(payload,"dotconnect:1:192.168.1.236:"+("a"*64)+":"+("b"*64))
+        self.assertEqual(PAIR_WINDOW,300)
+        m=qr_matrix(payload)
+        self.assertEqual(len(m),len(m[0]));self.assertGreater(len(m),21)
+        self.assertFalse(any(m[0]))
+        for ip,pin,token in [("8.8.8.8","a"*64,"b"*64),("host.test","a"*64,"b"*64),("192.168.1.2","a"*63,"b"*64),("192.168.1.2","a"*64,"g"*64)]:
+            with self.assertRaises(ValueError):pairing_payload(ip,pin,token)
+
     def test_private_addresses(self):
         for x in ("10.1.2.3","172.16.0.1","172.31.255.254","192.168.1.1"):
             self.assertTrue(private_ip(x))

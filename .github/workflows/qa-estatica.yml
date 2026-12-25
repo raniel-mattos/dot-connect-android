@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Validar permissões e estrutura
         run: python3 qa/check_static.py
+      - name: Obter dependências públicas pinadas
+        run: bash fetch-deps.sh
       - name: Testar protocolo em sockets locais
         run: python3 -m unittest discover -s companion -v
       - name: Testar transições e concorrência do gate Java
@@ -25,3 +27,7 @@ jobs:
           javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/FrameSlot.java qa/java/br/com/dotconnect/SessionGateTest.java qa/java/br/com/dotconnect/FrameSlotTest.java
           java -cp /tmp/dot-gate-test br.com.dotconnect.SessionGateTest
           java -cp /tmp/dot-gate-test br.com.dotconnect.FrameSlotTest
+      - name: Testar pareamento e interoperabilidade QR
+        run: |
+          javac -cp deps/zxing-core-3.5.3.jar -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/PairingCode.java app/src/main/java/br/com/dotconnect/ScanGate.java qa/java/br/com/dotconnect/PairingCodeTest.java
+          python3 qa/qr_fixture.py | java -cp /tmp/dot-gate-test:deps/zxing-core-3.5.3.jar br.com.dotconnect.PairingCodeTest
