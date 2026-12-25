@@ -55,14 +55,14 @@ public final class ProjectionService extends Service {
     private volatile long generation,deadline;
     private volatile int durationMode=DurationMode.FINITE;
     private final QualityPolicy quality=new QualityPolicy();
-    private volatile int captureQuality=QualityPolicy.BALANCED;
+    private volatile int captureQuality=QualityPolicy.BALANCED,observedThermal=-1;
     private volatile long recentAckMs,recentQueueMs,recentSampleAt;
     private long lastQualityDrops,lastQualityCheck;
     static int selectedQuality(){ProjectionService s=activeService;return s==null?QualityPolicy.BALANCED:s.quality.preferred();}
     static String qualityLabel(){ProjectionService s=activeService;
         if(s==null||state()==SessionGate.State.IDLE)return "";
         String selected=QualityPolicy.label(s.quality.preferred()),effective=QualityPolicy.label(s.quality.effective());
-        return selected+(selected.equals(effective)?"":" • automático: "+effective)+" • "+STATS.dimensions();
+        return selected+(selected.equals(effective)?"":" • automático: "+effective)+" • "+STATS.dimensions()+(s.observedThermal<0?" • térmica indisponível":"");
     }
     // Called only by the local Activity on main, not by remote data or protocol.
     static boolean requestQuality(int q){
@@ -73,8 +73,8 @@ public final class ProjectionService extends Service {
         return true;
     }
     private int thermalStatus(){
-        if(Build.VERSION.SDK_INT<29)return -1;
-        try{return getSystemService(PowerManager.class).getCurrentThermalStatus();}catch(RuntimeException ignored){return -1;}
+        if(Build.VERSION.SDK_INT<29)return observedThermal=-1;
+        try{return observedThermal=getSystemService(PowerManager.class).getCurrentThermalStatus();}catch(RuntimeException ignored){return observedThermal=-1;}
     }
     private void monitorQuality(){
         int thermal=thermalStatus();
@@ -452,9 +452,7 @@ public final class ProjectionService extends Service {
     private void adaptBitrate(long now){
         if(!adaptation||!shareAllowed()||now-lastAdapt<3000)return;
         lastAdapt=now;long drops=VIDEO.dropped(generation);
-        int target=encoder.bitrate;
-        if(drops-lastDropCount>=2)target=Math.max(350000,(encoder.bitrate*80)/100);
-        else if(drops==lastDropCount&&encoder.bitrate<initialBitrate)target=Math.min(initialBitrate,encoder.bitrate+initialBitrate/10);
+        int target=QualityPolicy.adaptiveBitrate(encoder.bitrate,initialBitrate,encoder.minBitrate,Math.max(0,drops-lastDropCount));
         lastDropCount=drops;
         if(target!=encoder.bitrate){if(encoder.adjustBitrate(target))STATS.bitrate(encoder.bitrate);else adaptation=false;}
     }

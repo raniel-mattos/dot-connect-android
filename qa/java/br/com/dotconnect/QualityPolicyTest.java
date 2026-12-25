@@ -20,6 +20,14 @@ public final class QualityPolicyTest {
         check(!q.choose(QualityPolicy.SHARP,130000,3));check(q.effective()==QualityPolicy.FLUID);
         check(!q.choose(QualityPolicy.FLUID,131000,0));check(q.preferred()==QualityPolicy.FLUID);
         for(long t=135000;t<200000;t+=4000)check(!q.sample(t,0,true,0,20,10,0)); // never exceeds user choice
+        check(QualityPolicy.adaptiveBitrate(280000,300000,100000,2)==280000); // no increase when hardware max < nominal floor
+        check(QualityPolicy.adaptiveBitrate(500000,1200000,450000,3)==450000); // respect minimum
+        check(QualityPolicy.adaptiveBitrate(1000000,1200000,100000,3)==800000);
+        check(QualityPolicy.adaptiveBitrate(1190000,1200000,100000,0)==1200000);
+        QualityPolicy unknown=new QualityPolicy();check(QualityPolicy.thermalCap(-1)==QualityPolicy.BALANCED);
+        check(!unknown.choose(QualityPolicy.SHARP,1000,-1)&&unknown.preferred()==QualityPolicy.SHARP&&unknown.effective()==QualityPolicy.BALANCED);
+        for(long t=5000;t<50000;t+=4000)check(!unknown.sample(t,-1,true,0,20,10,0));
+        check(unknown.effective()==QualityPolicy.BALANCED);
         try{q.choose(9,200000,0);throw new AssertionError();}catch(IllegalArgumentException expected){}
         System.out.println("PASS quality tiers, cooldown/fallback/recovery, thermal cap, no static upshift, explicit preference");
     }

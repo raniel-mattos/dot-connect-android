@@ -11,7 +11,14 @@ final class QualityPolicy {
     static int maxSide(int q){if(!valid(q))throw new IllegalArgumentException("Qualidade inválida");return q==SHARP?1080:q==BALANCED?960:720;}
     static String label(int q){return q==SHARP?"Nítido 1080":q==BALANCED?"Equilibrado 960":"Fluido 720";}
     static int bitrateCap(int side){return side>960?3500000:side>720?2500000:1500000;}
-    static int thermalCap(int thermal){return thermal>=3?FLUID:thermal==2?BALANCED:SHARP;}
+    static int adaptiveBitrate(int current,int initial,int minimum,long drops){
+        if(minimum<1||initial<minimum||current<minimum||current>initial)throw new IllegalArgumentException("Bitrate inválido");
+        long target=current;
+        if(drops>=2)target=Math.min(current,Math.max(350000,current*80L/100));
+        else if(drops==0&&current<initial)target=Math.min(initial,current+Math.max(1,initial/10));
+        return (int)Math.max(minimum,Math.min(initial,target));
+    }
+    static int thermalCap(int thermal){return thermal>=3?FLUID:thermal==2||thermal<0?BALANCED:SHARP;}
     synchronized int preferred(){return preferred;}
     synchronized int effective(){return effective;}
     synchronized boolean choose(int q,long now,int thermal){
