@@ -19,6 +19,7 @@ from pathlib import Path
 
 from h264_decoder import Decoder, pair, receive_record, _load_av, CONFIG, pts_limit
 from display_fit import scale_ppm
+from control_flow import LocalFlow
 
 PORT = 43871
 MAX_FRAME = 1024 * 1024
@@ -199,7 +200,7 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador H.264 0.4.3")
+        self.root.title("Dot Connect — visualizador 0.5 • H.264 / Controle local")
         self.root.configure(bg="#121212")
         self.root.geometry("720x820")
         self.root.minsize(290, 240)
@@ -216,6 +217,8 @@ class Viewer:
         self.discovering=False
         self.auto_value=""
         self.pending_network=None
+        self.control=LocalFlow()
+        self.closing=False
         # Permanent compact controls above the canvas, including during fullscreen.
         self.toolbar=tk.Frame(root,bg="#121212")
         self.toolbar.pack(side="top",fill="x")
@@ -241,6 +244,25 @@ class Viewer:
         self.duration_check.pack(pady=4)
         self.start_button=tk.Button(self.setup,text="Gerar QR · Sem limite",command=self.start)
         self.start_button.pack()
+        self.control_button=tk.Button(self.setup,text="Controle local",command=self.open_control)
+        self.control_button.pack(pady=8)
+        self.control_panel=tk.Frame(root,bg="#121212")
+        tk.Label(self.control_panel,text="Controle local — ADB já autorizado",bg="#121212",fg="#e6e6e6").pack(pady=8)
+        tk.Label(self.control_panel,text="Escolha o aparelho explicitamente",bg="#121212",fg="#e6e6e6").pack()
+        self.control_device=ttk.Combobox(self.control_panel,values=[],state="readonly",width=45)
+        self.control_device.pack(pady=8)
+        self.control_resolution=ttk.Combobox(self.control_panel,values=("720","960","1080"),state="readonly",width=10)
+        self.control_resolution.set("960")
+        self.control_resolution.pack(pady=4)
+        self.control_fps=ttk.Combobox(self.control_panel,values=("15","20"),state="readonly",width=10)
+        self.control_fps.set("20")
+        self.control_fps.pack(pady=4)
+        tk.Label(self.control_panel,text="Resolução máxima / quadros por segundo",bg="#121212",fg="#e6e6e6").pack()
+        self.control_keyboard=tk.BooleanVar(value=False)
+        self.control_keyboard_box=tk.Checkbutton(self.control_panel,text="Usar teclado do PC (opcional)",variable=self.control_keyboard,bg="#121212",fg="#e6e6e6",selectcolor="#202020",activebackground="#121212",activeforeground="#e6e6e6")
+        self.control_keyboard_box.pack(pady=6)
+        self.control_launch=tk.Button(self.control_panel,text="Abrir controle",command=self.launch_control,state="disabled")
+        self.control_launch.pack(pady=8)
         self.image=tk.Canvas(root,bg="#121212",highlightthickness=0,borderwidth=0)
         self.image_item=self.image.create_image(0,0,anchor="center")
         self.image.bind("<Configure>",self.resized)
@@ -310,7 +332,7 @@ class Viewer:
             self.resize_pending=False
 
     def refresh_networks(self):
-        if self.discovering or self.session is not None:return
+        if self.discovering or self.session is not None or self.local_busy():return
         self.discovering=True
         self.network_button.config(state="disabled")
         self.status.config(text="Detectando rede local…")
@@ -330,7 +352,7 @@ class Viewer:
 
     def apply_network_discovery(self,kind,rows,route):
         final=kind=="done"
-        if self.session is not None:
+        if self.session is not None or self.local_busy():
             # Do not modify the selected address, dropdown, or status during a live session.
             self.pending_network=(kind,rows,route)
             if final:self.discovering=False
@@ -367,13 +389,108 @@ class Viewer:
         self.update_duration_label()
         self.duration_check.config(state="normal")
 
+    def local_busy(self):
+        # Tests of isolated network helpers may construct Viewer without widgets.
+        return getattr(self,"control",None) is not None and self.control.state!="idle"
+
+    def open_control(self):
+        if self.session is not None or self.local_busy() or self.closing:return
+        # No ADB invocation or runner construction until this explicit action.
+        try:
+            from local_control import LocalControl
+            if not self.control.discover(LocalControl):return
+        except Exception:
+            self.status.config(text="Controle local indisponível.")
+            return
+        self.start_button.config(state="disabled")
+        self.duration_check.config(state="disabled")
+        self.network_button.config(state="disabled")
+        self.control_button.config(state="disabled")
+        self.setup.pack_forget()
+        self.control_panel.pack(fill="both",expand=True)
+        self.control_device.config(values=[],state="disabled")
+        self.control_device.set("")
+        self.control_keyboard.set(False)
+        self.control_keyboard_box.config(state="normal")
+        self.control_launch.config(state="disabled")
+        self.status.config(text="Controle local • consultando aparelhos")
+
+    def launch_control(self):
+        if self.session is not None or self.control.state!="choose" or self.closing:return
+        index=self.control_device.current()
+        if not 0<=index<len(self.control.devices):return
+        device=self.control.devices[index]
+        try:size=int(self.control_resolution.get());fps=int(self.control_fps.get());keyboard=bool(self.control_keyboard.get())
+        except ValueError:return
+        from tkinter import messagebox
+        confirmed=messagebox.askyesno("Autorizar controle local",
+            f"Aparelho escolhido: {device.label}.\n\nO scrcpy abre uma janela separada com controle de ponteiro em todo o aparelho escolhido. "
+            f"Teclado do PC: {'ativado para entrada manual' if keyboard else 'desativado'}. Áudio e gamepad ficam desativados. "
+            "A confiança ADB permanece mesmo após encerrar. A sincronização automática "
+            "da área de transferência está desativada, mas atalhos manuais e arrastar arquivos "
+            "ainda podem transferir dados: não use esses recursos.\n\n"
+            "Autorize apenas seu próprio aparelho, sem acessar senhas ou códigos durante a sessão. "
+            "Deseja abrir o controle agora?",parent=self.root,default="no")
+        if not confirmed or self.closing or self.session is not None:return
+        if self.control.start(device,size,fps,confirmed,keyboard):
+            self.control_device.config(state="disabled")
+            self.control_resolution.config(state="disabled")
+            self.control_fps.config(state="disabled")
+            self.control_keyboard_box.config(state="disabled")
+            self.control_launch.config(state="disabled")
+            self.status.config(text="Controle local • iniciando")
+
+    def refresh_control(self):
+        if not self.local_busy():return
+        for event in self.control.tick():
+            if event in ("devices","discover_error"):
+                devices=self.control.devices
+                self.control_device.config(values=[d.label for d in devices],state="readonly")
+                self.control_device.set("") # Never auto-select.
+                self.control_launch.config(state="normal" if devices else "disabled")
+                self.status.config(text="Escolha o aparelho" if devices else "Nenhum aparelho autorizado disponível")
+                if event=="discover_error" and self.control.last_error:
+                    from tkinter import messagebox
+                    messagebox.showerror("Controle local",self.control.last_error,parent=self.root)
+            elif event=="active":
+                self.status.config(text="Controle local • janela separada")
+            elif event=="start_error":
+                self.status.config(text="Falha no controle • encerrando")
+                if self.control.last_error:
+                    from tkinter import messagebox
+                    messagebox.showerror("Controle local",self.control.last_error,parent=self.root)
+            elif event=="child_ended":
+                self.status.config(text="Controle local • encerrando")
+            elif event=="stop_failed":
+                self.status.config(text="Falha ao encerrar • tente Encerrar novamente")
+            elif event=="stopped":
+                self.control_panel.pack_forget()
+                self.control_device.config(values=[],state="disabled")
+                self.control_device.set("")
+                self.control_resolution.config(state="readonly")
+                self.control_fps.config(state="readonly")
+                self.control_keyboard.set(False)
+                self.control_keyboard_box.config(state="normal")
+                self.control_launch.config(state="disabled")
+                self.setup.pack(fill="both",expand=True)
+                self.reset_duration_choice()
+                self.start_button.config(state="normal")
+                self.network_button.config(state="disabled" if self.discovering else "normal")
+                self.control_button.config(state="normal")
+                self.status.config(text="Controle local encerrado")
+                if self.pending_network is not None:
+                    pending=self.pending_network;self.pending_network=None
+                    self.apply_network_discovery(*pending)
+                    self.status.config(text="Controle local encerrado")
+
     def start(self):
-        if self.session is not None: return
+        if self.session is not None or self.local_busy() or self.closing:return
         try: self.session=Session(self.choices.get(self.ip.get().strip(),self.ip.get().strip()),int(self.unlimited.get()))
         except ValueError:
             self.status.config(text="IPv4 privado inválido.")
             return
         self.start_button.config(state="disabled")
+        self.control_button.config(state="disabled")
         self.duration_check.config(state="disabled")
         self.network_button.config(state="disabled")
         self.last_error=None;self.qr_ready=False
@@ -418,16 +535,26 @@ class Viewer:
         self.resize_pending=False
 
     def stop(self):
+        if self.local_busy():
+            self.control.stop()
+            self.control_launch.config(state="disabled")
+            self.status.config(text="Controle local • encerrando")
+            return
         if self.session:
             self.session.stop()
             self.status.config(text="Encerrando…")
         self.clear()
 
     def close(self):
+        self.closing=True
         self.stop()
-        self.root.destroy()
+        if not self.local_busy():self.root.destroy()
 
     def refresh(self):
+        self.refresh_control()
+        if self.closing and not self.local_busy():
+            self.root.destroy()
+            return
         while True:
             try: kind,rows,route=self.discovery_queue.get_nowait()
             except queue.Empty: break
@@ -457,6 +584,7 @@ class Viewer:
                     self.session=None
                     self.reset_duration_choice()
                     self.start_button.config(state="normal")
+                    self.control_button.config(state="normal")
                     self.network_button.config(state="disabled" if self.discovering else "normal")
                     if self.pending_network is not None:
                         pending=self.pending_network;self.pending_network=None
