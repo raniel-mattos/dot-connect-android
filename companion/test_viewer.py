@@ -1,9 +1,10 @@
 import hashlib, socket, ssl, struct, subprocess, tempfile, time, threading, unittest, shutil
 from fractions import Fraction
+from unittest.mock import patch
 from pathlib import Path
-from viewer import private_ip, pairing_payload, qr_matrix, Session
+from viewer import private_ip, pairing_payload, qr_matrix, Session, PAIR_WINDOW, MAX_SESSION
 from h264_decoder import (_load_av,pair, receive_record, HEADER, MAGIC, MAX_FRAME, MAX_CONFIG,
-                          CONFIG,KEY,DELTA,HEARTBEAT,Decoder,split_nals,sps_dimensions)
+                          CONFIG,KEY,DELTA,HEARTBEAT,Decoder,split_nals,sps_dimensions,MAX_PTS,MAX_PTS_UNLIMITED)
 
 def fixture(width=320,height=720,start_pts=0):
     av=_load_av()
@@ -29,21 +30,80 @@ def pack_record(kind,pts,data):return HEADER.pack(kind,len(data),pts)+data
 class ProtocolTest(unittest.TestCase):
     def test_qr(self):
         payload=pairing_payload("192.168.1.2","a"*64,"b"*64)
-        self.assertTrue(payload.startswith("dotconnect:2:"))
+        self.assertTrue(payload.startswith("dotconnect:3:0:"))
+        self.assertTrue(pairing_payload("192.168.1.2","a"*64,"b"*64,1).startswith("dotconnect:3:1:"))
+        for mode in (-1,2,True,"1"):
+            with self.assertRaises(ValueError):pairing_payload("192.168.1.2","a"*64,"b"*64,mode)
         self.assertGreater(len(qr_matrix(payload)),21)
         for ip in ("8.8.8.8","127.0.0.1","0.0.0.0","host.local"):
             with self.assertRaises(ValueError):pairing_payload(ip,"a"*64,"b"*64)
 
-    def test_token_version(self):
-        for data,ok in [(MAGIC+b"a"*64,True),(b"a"*64,False),(MAGIC+b"b"*64,False),(b"DCV3"+b"a"*64,False)]:
+    def test_token_version_mode_and_expiry(self):
+        for data,mode,ok in [
+            (MAGIC+b"a"*64+b"\x00",0,True),
+            (MAGIC+b"a"*64+b"\x01",1,True),
+            (MAGIC+b"a"*64+b"\x01",0,False),
+            (MAGIC+b"a"*64+b"\x00",1,False),
+            (MAGIC+b"a"*64+b"\x02",1,False),
+            (MAGIC+b"b"*64+b"\x01",1,False),
+            (b"DCV2"+b"a"*64,0,False),
+            (b"a"*64,0,False)]:
             left,right=socket.socketpair()
             with left,right:
                 right.sendall(data)
                 if ok:
-                    pair(left,"a"*64,time.monotonic()+1)
+                    pair(left,"a"*64,time.monotonic()+1,mode)
                     self.assertEqual(right.recv(1),b"\x01")
                 else:
-                    with self.assertRaises(PermissionError): pair(left,"a"*64,time.monotonic()+1)
+                    with self.assertRaises(PermissionError): pair(left,"a"*64,time.monotonic()+1,mode)
+                    right.setblocking(False)
+                    with self.assertRaises(BlockingIOError):right.recv(1)
+        for mode in (0,1):
+            left,right=socket.socketpair()
+            with left,right:
+                right.sendall(MAGIC+b"a"*64+bytes((mode,)))
+                with self.assertRaises(TimeoutError):pair(left,"a"*64,time.monotonic()-1,mode)
+                right.setblocking(False)
+                with self.assertRaises(BlockingIOError):right.recv(1)
+        self.assertEqual(PAIR_WINDOW,300)
+        self.assertEqual(MAX_SESSION,900)
+
+    def test_mode_pts_bounds_and_real_decode(self):
+        future=MAX_PTS+50000
+        for mode,limit in ((0,MAX_PTS),(1,MAX_PTS_UNLIMITED)):
+            for pts in (limit,limit+1):
+                left,right=socket.socketpair()
+                with left,right:
+                    right.sendall(HEADER.pack(KEY,1,pts)+b"a")
+                    if pts>limit:
+                        with self.assertRaises(ValueError):receive_record(left,time.monotonic()+1,mode)
+                    else:self.assertEqual(receive_record(left,time.monotonic()+1,mode),(KEY,pts,b"a"))
+            d=Decoder(mode=mode)
+            d.process(*self.records[0])
+            if mode==0:
+                with self.assertRaises(ValueError):d.process(KEY,future,self.records[1][2])
+            else:
+                self.assertIsNotNone(d.process(KEY,future,self.records[1][2]))
+                self.assertIsNotNone(d.process(DELTA,future+50000,self.records[2][2]))
+                with self.assertRaises(ValueError):d.process(DELTA,MAX_PTS_UNLIMITED+1,self.records[2][2])
+
+    def test_duration_deadline_and_unlimited_stop(self):
+        finite=Session("192.168.1.2")
+        forever=Session("192.168.1.2",1)
+        self.assertEqual(finite.mode,0)
+        self.assertEqual(forever.mode,1)
+        finite.session_deadline=901
+        with patch("viewer.time.monotonic",return_value=900):
+            self.assertEqual(finite.operation_deadline(),901)
+            self.assertEqual(forever.operation_deadline(),905)
+        with patch("viewer.time.monotonic",return_value=1000):
+            self.assertTrue(finite.expired())
+            self.assertFalse(forever.expired())
+            self.assertEqual(forever.operation_deadline(),1005)
+        self.assertTrue(forever.publish(b"frame"))
+        forever.stop()
+        self.assertTrue(forever.frames.empty())
+        self.assertFalse(forever.publish(b"later"))
 
     def test_header_bounds(self):
         for header in (HEADER.pack(5,1,0),HEADER.pack(KEY,MAX_FRAME+1,0),
@@ -124,7 +184,7 @@ class ProtocolTest(unittest.TestCase):
         with self.assertRaises(ValueError):d.process(KEY,2,self.records[2][2])
 
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL unavailable")
-    def test_real_tls_v2_and_decode(self):
+    def test_real_tls_v3_and_decode(self):
         with tempfile.TemporaryDirectory() as temp:
             cert,key=Path(temp)/"cert",Path(temp)/"key"
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-keyout",str(key),"-out",str(cert),"-days","1","-subj","/CN=localhost"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -145,7 +205,7 @@ class ProtocolTest(unittest.TestCase):
             with client.wrap_socket(right,server_hostname="localhost") as sock:
                 self.assertEqual(hashlib.sha256(sock.getpeercert(binary_form=True)).digest(),
                                  hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).digest())
-                sock.sendall(MAGIC+b"a"*64);self.assertEqual(sock.recv(1),b"\x01")
+                sock.sendall(MAGIC+b"a"*64+b"\x00");self.assertEqual(sock.recv(1),b"\x01")
                 for rec in self.records:
                     sock.sendall(pack_record(*rec));self.assertEqual(sock.recv(1),b"\x01")
             thread.join(5)

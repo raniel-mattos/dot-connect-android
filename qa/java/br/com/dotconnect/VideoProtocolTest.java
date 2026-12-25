@@ -61,7 +61,7 @@ public final class VideoProtocolTest {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         String t=new String(token(),java.nio.charset.StandardCharsets.US_ASCII);
         VideoTransport.handshake(new DataOutputStream(bytes),ack(1),t,ALLOW);
-        check(bytes.size()==68&&Arrays.equals(Arrays.copyOf(bytes.toByteArray(),4),VideoTransport.MAGIC));
+        check(bytes.size()==69&&bytes.toByteArray()[68]==0&&Arrays.equals(Arrays.copyOf(bytes.toByteArray(),4),VideoTransport.MAGIC));
         try{VideoTransport.handshake(new DataOutputStream(new ByteArrayOutputStream()),ack(0),t,ALLOW);throw new AssertionError("accepted old/version reject");}catch(IOException expected){}
         bytes.reset();VideoTransport.send(new DataOutputStream(bytes),ack(1),VideoTransport.KEY,123,IDR,ALLOW);
         DataInputStream wire=new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
@@ -103,6 +103,23 @@ public final class VideoProtocolTest {
         VideoQueue.Unit newKey=rotated.poll(rg,0,ALLOW);check(newKey.epoch==newEpoch[0]&&Arrays.equals(newKey.config,landscapeConfig));newKey.dispose();
         rotated.resync(rg,re,ALLOW);check(rotated.offer(rg,newEpoch[0],DELTA.clone(),false,6,0,ALLOW));
         rotated.end(rg);check(rotated.resetStream(rg,ALLOW)==0);
-        System.out.println("PASS AVC normalization/config/IDR, malformed, bounded GOP drop + sync recovery, age, cross-gen, DCV2 version/framing/ACK/revocation");
+        // Explicit mutually selected duration mode and finite/unlimited PTS.
+        long now=1000,finite=DurationMode.deadline(now,DurationMode.FINITE),unlimited=DurationMode.deadline(now,DurationMode.UNLIMITED);
+        check(finite==901000L&&unlimited==Long.MAX_VALUE);
+        check(!ShareGuard.allowed(SessionGate.State.ACTIVE,true,false,true,true,true,true,finite,finite));
+        check(ShareGuard.allowed(SessionGate.State.ACTIVE,true,false,true,true,true,true,finite+1,unlimited));
+        check(!ShareGuard.allowed(SessionGate.State.ACTIVE,true,false,true,true,false,true,finite+1,unlimited));
+        check(!ShareGuard.allowed(SessionGate.State.ACTIVE,true,false,true,false,true,true,finite+1,unlimited));
+        check(!ShareGuard.allowed(SessionGate.State.ACTIVE,true,false,true,true,true,false,finite+1,unlimited));
+        check(!ShareGuard.allowed(SessionGate.State.STOPPING,true,false,true,true,true,true,finite+1,unlimited));
+        bytes.reset();VideoTransport.handshake(new DataOutputStream(bytes),ack(1),t,DurationMode.UNLIMITED,ALLOW);
+        check(bytes.size()==69&&bytes.toByteArray()[68]==1);
+        bytes.reset();try{VideoTransport.handshake(new DataOutputStream(bytes),ack(1),t,2,ALLOW);throw new AssertionError("unknown duration");}catch(IOException expected){check(bytes.size()==0);}
+        long late=DurationMode.FINITE_MAX_PTS+1000;
+        try{VideoTransport.send(new DataOutputStream(bytes),ack(1),VideoTransport.KEY,late,IDR,DurationMode.FINITE,ALLOW);throw new AssertionError("late finite PTS");}catch(IOException expected){check(bytes.size()==0);}
+        VideoTransport.send(new DataOutputStream(bytes),ack(1),VideoTransport.KEY,late,IDR,DurationMode.UNLIMITED,ALLOW);check(bytes.size()>13);
+        VideoQueue longQueue=new VideoQueue();long lg=longQueue.begin(DurationMode.UNLIMITED);longQueue.config(lg,CONFIG,ALLOW);check(longQueue.offer(lg,IDR.clone(),true,late,0,ALLOW));longQueue.end(lg);
+        long fg=longQueue.begin();longQueue.config(fg,CONFIG,ALLOW);check(!longQueue.offer(fg,IDR.clone(),true,late,0,ALLOW));
+        System.out.println("PASS duration negotiation, finite deadline/unlimited guards and PTS; AVC normalization/config/IDR, malformed, bounded GOP drop + sync recovery, age, cross-gen, DCV3 version/framing/ACK/revocation");
     }
 }

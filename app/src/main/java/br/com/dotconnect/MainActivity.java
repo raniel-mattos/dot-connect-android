@@ -30,6 +30,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button remote, manual, stop;
     private String remoteIp, remotePin, remoteToken;
+    private int durationMode=DurationMode.FINITE;
     private boolean consentPending = false, scannerPending=false, transitionPending=false, visible=false;
     private final Runnable refresh = new Runnable() { public void run() { updateStatus(); handler.postDelayed(this,500); }};
     @Override public void onCreate(Bundle state) {
@@ -40,15 +41,15 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24),dp(24),dp(24),dp(28));
         scroll.addView(content); setContentView(scroll);
-        addText(content,"Dot Connect",32,FG); addText(content,"v0.4.1 • Vídeo H.264",14,MUTED);
+        addText(content,"Dot Connect",32,FG); addText(content,"v0.4.2 • Vídeo H.264",14,MUTED);
         addText(content,"Sessão de vídeo",22,GREEN);
         status=addText(content,"Nenhuma sessão ativa.",17,FG);
-        addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. Limite: 15 min.",15,MUTED);
-        remote=button(content,"Escanear QR do PC v0.4",new View.OnClickListener(){public void onClick(View v){startScanner();}});
+        addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. 15 min por padrão; duração sem limite exige autorização explícita.",15,MUTED);
+        remote=button(content,"Escanear QR do PC v0.4.2",new View.OnClickListener(){public void onClick(View v){startScanner();}});
         manual=button(content,"Pareamento manual",new View.OnClickListener(){public void onClick(View v){pairViewer();}});
         stop=button(content,"Encerrar sessão",new View.OnClickListener(){public void onClick(View v){stopCapture(); updateStatus();}});
-        addText(content,"Vídeo H.264 vai diretamente ao visualizador v0.4; não há prévia local.",13,MUTED);
-        addText(content,"Suporte externo",19,GREEN);
+        addText(content,"Vídeo H.264 vai diretamente ao visualizador v0.4.2; não há prévia local.",13,MUTED);
+        addText(content,"Atalhos",19,GREEN);
         button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openOfficialApp("ChatGPT","com.openai.chatgpt","https://chatgpt.com/");}});
         button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Gmail","com.google.android.gm","https://mail.google.com/");}});
         button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Proton Mail","ch.protonmail.android","https://mail.proton.me/");}});
@@ -70,10 +71,10 @@ public final class MainActivity extends Activity {
     private void confirmScanned(final PairingCode code){
         if(consentPending||scannerPending||transitionPending||ProjectionService.isRunning())return;
         new android.app.AlertDialog.Builder(this).setTitle("Compartilhar com PC "+code.ip+"?")
-            .setMessage("Confirme que o QR veio do seu próprio PC. Não mostre senhas nem dados sensíveis.")
+            .setMessage("Confirme que o QR veio do seu próprio PC. Duração: "+DurationMode.label(code.mode)+". "+(code.mode==DurationMode.UNLIMITED?"Esta sessão poderá continuar até Encerrar, bloqueio da tela, revogação ou desconexão. ":"")+"Não mostre senhas nem dados sensíveis.")
             .setNegativeButton("Cancelar",null)
-            .setPositiveButton("Autorizar",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){
-                remoteIp=code.ip;remotePin=code.pin;remoteToken=code.token;requestSession(true);
+            .setPositiveButton(code.mode==DurationMode.UNLIMITED?"Autorizar sem limite":"Autorizar 15 min",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){
+                remoteIp=code.ip;remotePin=code.pin;remoteToken=code.token;durationMode=code.mode;requestSession(true);
             }}).show();
     }
     private void pairViewer(){
@@ -84,26 +85,27 @@ public final class MainActivity extends Activity {
         ip.setHint("IP privado do PC");pin.setHint("Certificado SHA-256 (64 caracteres)");token.setHint("Código de sessão (64 caracteres)");
         for(android.widget.EditText field:new android.widget.EditText[]{ip,pin,token}){field.setSingleLine(true);field.setSaveEnabled(false);fields.addView(field);}
         token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        android.widget.CheckBox unlimited=new android.widget.CheckBox(this);unlimited.setText("Autorizar sem limite de duração (mesma escolha no PC)");unlimited.setChecked(false);unlimited.setSaveEnabled(false);fields.addView(unlimited);
         new android.app.AlertDialog.Builder(this).setTitle("Parear visualizador")
             .setMessage("Apenas o PC de confiança na rede privada receberá a tela ao vivo. Compare o certificado e código apresentados no próprio PC. Não compartilhe senhas, OTP ou dados financeiros. Encerrar interrompe o envio. Sem controle de toque.")
             .setView(fields).setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){
                 String i=ip.getText().toString().trim(), p=pin.getText().toString().trim(), t=token.getText().toString().trim();
-                try{PairingCode code=PairingCode.manual(i,p,t);remoteIp=code.ip;remotePin=code.pin;remoteToken=code.token;requestSession(true);}catch(IllegalArgumentException e){toast("Dados de pareamento inválidos.");}
+                try{PairingCode code=PairingCode.manual(i,p,t,unlimited.isChecked()?DurationMode.UNLIMITED:DurationMode.FINITE);remoteIp=code.ip;remotePin=code.pin;remoteToken=code.token;durationMode=code.mode;requestSession(true);}catch(IllegalArgumentException e){toast("Dados de pareamento inválidos.");}
                 token.setText("");
             }}).show();
     }
-    private void clearPair(){remoteIp=null;remotePin=null;remoteToken=null;}
+    private void clearPair(){remoteIp=null;remotePin=null;remoteToken=null;durationMode=DurationMode.FINITE;}
     private void requestSession(boolean sharing){
         if(!CameraSafety.clear()){clearPair();toast("Câmera não liberada. Compartilhamento bloqueado.");return;}
         if(consentPending || scannerPending || transitionPending || ProjectionService.isRunning())return;
-        if(!sharing||remoteIp==null){clearPair();toast("Pareie o visualizador v0.4 primeiro.");return;}
+        if(!sharing||remoteIp==null){clearPair();toast("Pareie o visualizador v0.4.2 primeiro.");return;}
         if(((KeyguardManager)getSystemService(KEYGUARD_SERVICE)).isDeviceLocked()){clearPair();toast("Desbloqueie o aparelho antes de iniciar.");return;}
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){clearPair();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_REQUEST);return;}
         NotificationManager nm=getSystemService(NotificationManager.class);
         if(!ProjectionService.notificationsEnabled(nm)){clearPair();toast("Ative as notificações do Dot Connect para iniciar com indicador visível.");return;}
         MediaProjectionManager manager=getSystemService(MediaProjectionManager.class);
         consentPending=true;updateStatus();
-        startActivityForResult(manager.createScreenCaptureIntent(),CAPTURE_REQUEST);
+        try{startActivityForResult(manager.createScreenCaptureIntent(),CAPTURE_REQUEST);}catch(RuntimeException e){consentPending=false;clearPair();updateStatus();toast("Não foi possível solicitar consentimento.");}
     }
     @Override public void onRequestPermissionsResult(int r,String[] perms,int[] result){super.onRequestPermissionsResult(r,perms,result);if(r==NOTIFY_REQUEST){toast(result.length>0 && result[0]==PackageManager.PERMISSION_GRANTED?"Notificação autorizada. Toque em iniciar sessão.":"Sessão não iniciada: a notificação é obrigatória.");}}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
@@ -114,10 +116,10 @@ public final class MainActivity extends Activity {
             if(result==RESULT_OK&&data!=null){try{confirmScanned(PairingCode.parse(data.getStringExtra(ScannerActivity.EXTRA_PAYLOAD)));}catch(IllegalArgumentException e){toast("QR inválido.");}}
             return;
         }
-        if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null&&remoteIp!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
+        if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null&&remoteIp!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);i.putExtra(ProjectionService.EXTRA_DURATION,durationMode);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
     private void updateStatus(){
         SessionGate.State state=ProjectionService.state();boolean active=state==SessionGate.State.ACTIVE;boolean idle=state==SessionGate.State.IDLE;boolean canStart=idle&&CameraSafety.clear();
-        status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?(ProjectionService.lastStopReason().startsWith("Encerramento")?ProjectionService.lastStopReason():"Encerrando sessão…"):active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
+        status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?(ProjectionService.lastStopReason().startsWith("Encerramento")?ProjectionService.lastStopReason():"Encerrando sessão…"):active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC • "+ProjectionService.durationLabel():ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
         remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(ProjectionService.canStop()&&!transitionPending);
     }
     private boolean canOpenShortcut(){

@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from h264_decoder import Decoder, pair, receive_record, _load_av, CONFIG
+from h264_decoder import Decoder, pair, receive_record, _load_av, CONFIG, pts_limit
 from display_fit import scale_ppm
 
 PORT = 43871
@@ -40,10 +40,11 @@ def openssl_executable():
                 if candidate.is_file():return str(candidate)
     raise FileNotFoundError("OpenSSL não encontrado")
 
-def pairing_payload(ip,pin,token):
+def pairing_payload(ip,pin,token,mode=0):
+    pts_limit(mode)
     if not private_ip(ip) or not re.fullmatch(r"[0-9a-f]{64}",pin or "") or not re.fullmatch(r"[0-9a-f]{64}",token or ""):
         raise ValueError("pareamento inválido")
-    return f"dotconnect:2:{ip}:{pin}:{token}"
+    return f"dotconnect:3:{mode}:{ip}:{pin}:{token}"
 
 def qr_matrix(payload):
     base=Path(__file__).resolve().parent
@@ -61,7 +62,11 @@ def qr_matrix(payload):
     return q.get_matrix()
 
 class Session:
-    def __init__(self, ip):
+    def __init__(self, ip, mode=0):
+        pts_limit(mode)
+        self.mode = mode
+        self.mode_label = "Sem limite" if mode==1 else "15 min"
+        self.session_deadline = None
         if not private_ip(ip):
             raise ValueError("Use um IPv4 privado do próprio PC.")
         self.ip = ip
@@ -80,6 +85,14 @@ class Session:
 
     def start(self):
         self.thread.start()
+
+    def operation_deadline(self):
+        # Separate the explicitly selected duration from per-operation inactivity.
+        limit=time.monotonic()+5
+        return min(limit,self.session_deadline) if self.session_deadline is not None else limit
+
+    def expired(self):
+        return self.session_deadline is not None and time.monotonic()>=self.session_deadline
 
     def stop(self):
         self.stop_event.set()
@@ -120,7 +133,7 @@ class Session:
         decoder = None
         try:
             # Verify/import decoder before advertising a pairing session.
-            decoder = Decoder(_load_av())
+            decoder = Decoder(_load_av(),mode=self.mode)
             if self.stop_event.is_set():return
             with tempfile.TemporaryDirectory(prefix="dot-connect-tls-") as temp:
                 cert, key = Path(temp)/"cert.pem", Path(temp)/"key.pem"
@@ -157,21 +170,21 @@ class Session:
                                 if self.stop_event.is_set(): return
                                 self.client = tls
                             tls.do_handshake()
-                            pair(tls, self.token, min(self.pair_deadline, time.monotonic()+5))
-                            deadline = time.monotonic() + MAX_SESSION
+                            pair(tls, self.token, min(self.pair_deadline, time.monotonic()+5),self.mode)
+                            self.session_deadline = time.monotonic() + MAX_SESSION if self.mode==0 else None
                             self.token = ""
                             self.events.put(("connected", None))
                             while not self.stop_event.is_set():
-                                kind,pts,payload=receive_record(tls,min(deadline,time.monotonic()+5))
+                                kind,pts,payload=receive_record(tls,self.operation_deadline(),self.mode)
                                 if self.stop_event.is_set():break
                                 changed = kind==CONFIG and decoder.config!=payload
                                 data=decoder.process(kind,pts,payload)
                                 if changed and not self.invalidate_frame():break
                                 # Synchronous decoder/ACK backpressure; display is latest frame only.
-                                if self.stop_event.is_set() or time.monotonic()>=deadline:break
+                                if self.stop_event.is_set() or self.expired():break
                                 if data is not None and not self.publish(data):break
-                                if self.stop_event.is_set():break
-                                tls.settimeout(max(0.001,min(5,deadline-time.monotonic())))
+                                if self.stop_event.is_set() or self.expired():break
+                                tls.settimeout(max(0.001,self.operation_deadline()-time.monotonic()))
                                 tls.sendall(b"\x01")
         except Exception as error:
             # Do not display secrets, frame contents, network payloads or exception traces.
@@ -186,7 +199,7 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador H.264 0.4.1")
+        self.root.title("Dot Connect — visualizador H.264 0.4.2")
         self.root.configure(bg="#121212")
         self.root.geometry("720x820")
         self.root.minsize(290, 240)
@@ -222,6 +235,10 @@ class Viewer:
         self.manual_button=tk.Button(self.setup,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
         self.manual_button.pack(pady=5)
         self.pair_info=tk.Text(self.setup,height=5,width=76,bg="#202020",fg="#ffffff",state="disabled")
+        self.unlimited=tk.BooleanVar(value=False)
+        self.duration_check=tk.Checkbutton(self.setup,text="Sem limite de duração (opcional)",variable=self.unlimited,
+            bg="#121212",fg="#e6e6e6",selectcolor="#202020",activebackground="#121212",activeforeground="#ffffff")
+        self.duration_check.pack(pady=4)
         self.start_button=tk.Button(self.setup,text="Gerar QR (5 min)",command=self.start)
         self.start_button.pack()
         self.image=tk.Canvas(root,bg="#121212",highlightthickness=0,borderwidth=0)
@@ -344,18 +361,19 @@ class Viewer:
 
     def start(self):
         if self.session is not None: return
-        try: self.session=Session(self.choices.get(self.ip.get().strip(),self.ip.get().strip()))
+        try: self.session=Session(self.choices.get(self.ip.get().strip(),self.ip.get().strip()),int(self.unlimited.get()))
         except ValueError:
             self.status.config(text="IPv4 privado inválido.")
             return
         self.start_button.config(state="disabled")
+        self.duration_check.config(state="disabled")
         self.network_button.config(state="disabled")
         self.last_error=None;self.qr_ready=False
-        self.status.config(text="Preparando certificado temporário…")
+        self.status.config(text=self.session.mode_label+" • Preparando…")
         self.session.start()
 
     def render_qr(self,s):
-        matrix=qr_matrix(pairing_payload(s.ip,s.fingerprint,s.token))
+        matrix=qr_matrix(pairing_payload(s.ip,s.fingerprint,s.token,s.mode))
         self.qr_canvas.delete("all")
         scale=max(1,440//len(matrix));size=scale*len(matrix);offset=(450-size)//2
         self.qr_canvas.create_rectangle(offset,offset,offset+size,offset+size,fill="white",outline="")
@@ -372,7 +390,7 @@ class Viewer:
             self.pair_info.pack_forget();self.text("");self.manual_visible=False
             self.manual_button.config(text="Mostrar dados manuais")
         else:
-            self.text(f"IP: {s.ip}\nCertificado: {s.fingerprint}\nCódigo único: {s.token}")
+            self.text(f"IP: {s.ip}\nCertificado: {s.fingerprint}\nCódigo único: {s.token}\nDuração: {s.mode_label}")
             self.pair_info.pack(padx=12,pady=8);self.manual_visible=True
             self.manual_button.config(text="Ocultar dados manuais")
 
@@ -419,7 +437,7 @@ class Viewer:
                         # Manual disclosure requires the owner to press the button.
                 elif event=="connected" and not s.stop_event.is_set():
                     self.show_video()
-                    self.status.config(text="● Conectado")
+                    self.status.config(text=s.mode_label+" • Conectado")
                 elif event=="error":
                     self.last_error=detail;self.status.config(text="Falha de conexão: "+detail)
                 elif event=="ended":
@@ -429,6 +447,8 @@ class Viewer:
                     terminal_text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR."
                     self.status.config(text=terminal_text)
                     self.session=None
+                    self.unlimited.set(False)
+                    self.duration_check.config(state="normal")
                     self.start_button.config(state="normal")
                     self.network_button.config(state="disabled" if self.discovering else "normal")
                     if self.pending_network is not None:
@@ -436,21 +456,22 @@ class Viewer:
                         # Apply discovery only to the next session, not to the session that ended.
                         self.apply_network_discovery(*pending)
                         self.status.config(text=terminal_text)
+            if self.session is s and s.expired():self.stop()
             if self.session is s and s.stop_event.is_set():self.clear()
             if self.session is s and not s.stop_event.is_set():
                 if s.token and s.pair_deadline:
                     remaining=max(0,int(s.pair_deadline-time.monotonic()))
-                    self.status.config(text=f"{'Escaneie no telefone' if self.qr_ready else 'QR indisponível; dados manuais'} • {remaining//60:02d}:{remaining%60:02d}")
+                    self.status.config(text=f"{s.mode_label} • {'Escaneie' if self.qr_ready else 'Dados manuais'} • {remaining//60:02d}:{remaining%60:02d}")
                     if remaining<=0:self.stop()
                 elif not s.token and (self.manual_visible or self.qr_ready):self.clear_pairing()
                 with s.lock:
                     if self.source_frame is not None and not self.current_frame(s):
                         self.clear_video()
-                        self.status.config(text="● Reconfigurando")
+                        self.status.config(text=s.mode_label+" • Reconfigurando")
                     try:
                         self.source_epoch,self.source_frame=s.frames.get_nowait()
                         self.resize_pending=True
-                        self.status.config(text="● Vídeo ativo")
+                        self.status.config(text=s.mode_label+" • Vídeo ativo")
                     except queue.Empty: pass
                 if self.resize_pending and self.source_frame is not None:
                     try:self.draw_frame(s)

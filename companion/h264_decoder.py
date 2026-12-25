@@ -1,4 +1,4 @@
-"""Bounded v2 AVC receiver, one decoder per GOP, no media storage."""
+"""Bounded v3 AVC receiver, one decoder per GOP, no media storage."""
 import atexit
 import hashlib
 import hmac
@@ -14,7 +14,7 @@ import zipfile
 import threading
 from pathlib import Path
 
-MAGIC = b"DCV2"
+MAGIC = b"DCV3"
 CONFIG, KEY, DELTA, HEARTBEAT = 1, 2, 3, 4
 HEADER = struct.Struct(">BIQ")
 MAX_FRAME = 1024 * 1024
@@ -22,7 +22,12 @@ MAX_CONFIG = 64 * 1024
 MAX_SIDE = 1920
 MAX_PIXELS = 1920 * 1088
 MAX_NALS = 256
-MAX_PTS = 901_000_000 # Android absolute consent session bound, microseconds
+MAX_PTS = 901_000_000 # finite consent session bound, microseconds
+MAX_PTS_UNLIMITED = 9_007_199_254_740_991 # exact integer range
+
+def pts_limit(mode):
+    if type(mode) is not int or mode not in (0,1):raise ValueError("modo de duração inválido")
+    return MAX_PTS_UNLIMITED if mode==1 else MAX_PTS
 WHEELS = {
     "win32": ("av-19.1.0-cp312-abi3-win_amd64.whl", "08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7"),
     "linux": ("av-19.1.0-cp312-abi3-manylinux_2_28_x86_64.whl", "11b038fd6a842030fb7d2bc9bb43c1fe3fe57009f98fe7c9ac9a5c26e1c4c190"),
@@ -77,24 +82,33 @@ def receive_exact(sock,count,deadline):
         data=sock.recv(count-len(chunks))
         if not data: raise EOFError("disconnected")
         chunks.extend(data)
+    if deadline<=time.monotonic():raise TimeoutError("timeout")
     return bytes(chunks)
 
-def pair(sock,token,deadline):
+def pair(sock,token,deadline,mode=0):
+    pts_limit(mode)
     if receive_exact(sock,4,deadline)!=MAGIC:
         raise PermissionError("versão incompatível")
     supplied=receive_exact(sock,64,deadline)
     if not token or not hmac.compare_digest(supplied,token.encode("ascii")):
         raise PermissionError("wrong one-time token")
+    supplied_mode=receive_exact(sock,1,deadline)
+    if supplied_mode != bytes((mode,)):
+        raise PermissionError("modo de duração incompatível")
+    remaining=deadline-time.monotonic()
+    if remaining<=0:raise TimeoutError("pareamento expirado")
+    sock.settimeout(min(5,remaining))
     sock.sendall(b"\x01")
 
-def receive_record(sock,deadline):
+def receive_record(sock,deadline,mode=0):
+    limit=pts_limit(mode)
     kind,size,pts=HEADER.unpack(receive_exact(sock,HEADER.size,deadline))
     if kind==HEARTBEAT:
         if size or pts: raise ValueError("heartbeat inválido")
     elif kind==CONFIG:
         if not 1<=size<=MAX_CONFIG or pts: raise ValueError("config inválida")
     elif kind in (KEY,DELTA):
-        if not 1<=size<=MAX_FRAME or pts>MAX_PTS: raise ValueError("quadro inválido")
+        if not 1<=size<=MAX_FRAME or pts>limit: raise ValueError("quadro inválido")
     else:
         raise ValueError("tipo inválido")
     return kind,pts,receive_exact(sock,size,deadline)
@@ -201,7 +215,8 @@ def sps_dimensions(nal):
     return w,h
 
 class Decoder:
-    def __init__(self,av=None):
+    def __init__(self,av=None,mode=0):
+        self.max_pts=pts_limit(mode)
         self.av=av if av is not None else _load_av()
         self.config=None
         self.config_nals=frozenset()
@@ -234,7 +249,7 @@ class Decoder:
             self.config_nals=frozenset(nals)
             self.waiting_key=True
             return None
-        if kind not in (KEY,DELTA) or not self.config or pts<=self.last_pts or pts>MAX_PTS:
+        if kind not in (KEY,DELTA) or not self.config or pts<=self.last_pts or pts>self.max_pts:
             raise ValueError("sequência AVC inválida")
         # Parameter sets can accompany a keyframe but may not modify the validated config.
         if any(t in (7,8) and n not in self.config_nals for n,t in zip(nals,types)):

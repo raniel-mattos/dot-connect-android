@@ -10,13 +10,13 @@ import android.os.SystemClock;
 /** One explicitly paired, authenticated viewer; never accepts remote commands. */
 final class RemoteViewer {
     static final int PORT=43871;
-    final String ip, fingerprint, token;
+    final String ip, fingerprint;private String token;final int durationMode;
     private final TransportSockets sockets=new TransportSockets();
     private volatile long lastAck=SystemClock.elapsedRealtime();
     private DataInputStream in;
     private DataOutputStream out;
-    RemoteViewer(String ip,String fingerprint,String token) {
-        PairingCode code=PairingCode.manual(ip,fingerprint,token);
+    RemoteViewer(String ip,String fingerprint,String token,int mode) {
+        PairingCode code=PairingCode.manual(ip,fingerprint,token,mode);durationMode=code.mode;
         this.ip=code.ip;this.fingerprint=code.pin;this.token=code.token;
     }
     boolean expired(){return SystemClock.elapsedRealtime()-lastAck>10000L;}
@@ -47,12 +47,12 @@ final class RemoteViewer {
         if(sockets.isClosed()||!permit.allowed()){abort();throw new VideoTransport.Revoked();}
         in=new DataInputStream(tls.getInputStream());out=new DataOutputStream(tls.getOutputStream());
         if(sockets.isClosed()||!permit.allowed()){abort();throw new VideoTransport.Revoked();}
-        VideoTransport.handshake(out,in,token,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});
+        try{VideoTransport.handshake(out,in,token,durationMode,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});}finally{token=null;}
         lastAck=SystemClock.elapsedRealtime();
     }
     void send(int kind,long pts,byte[] payload,final ShareGuard.Permit permit)throws IOException {
         if(sockets.isClosed()||out==null||!permit.allowed())throw new VideoTransport.Revoked();
-        try{VideoTransport.send(out,in,kind,pts,payload,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});}
+        try{VideoTransport.send(out,in,kind,pts,payload,durationMode,new ShareGuard.Permit(){public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}});}
         catch(VideoTransport.Revoked e){abort();throw e;}
         lastAck=SystemClock.elapsedRealtime();
     }

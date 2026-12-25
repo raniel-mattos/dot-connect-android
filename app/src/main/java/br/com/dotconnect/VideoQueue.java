@@ -15,11 +15,12 @@ final class VideoQueue {
         void dispose(){Arrays.fill(data,(byte)0);if(config!=null)Arrays.fill(config,(byte)0);}
     }
     private final ArrayDeque<Unit> queue=new ArrayDeque<Unit>();
-    private long counter,active,dropped,streamEpoch;
+    private long counter,active,dropped,streamEpoch,maxPts;
     private int bytes;
     private boolean awaitingKey=true,syncRequested;
     private byte[] config;
-    synchronized long begin(){clear();active=++counter;streamEpoch=1;dropped=0;awaitingKey=true;syncRequested=true;return active;}
+    synchronized long begin(){return begin(DurationMode.FINITE);}
+    synchronized long begin(int mode){maxPts=DurationMode.maxPts(mode);clear();active=++counter;streamEpoch=1;dropped=0;awaitingKey=true;syncRequested=true;return active;}
     synchronized boolean current(long generation){return generation!=0&&generation==active;}
     synchronized long epoch(long generation){return current(generation)?streamEpoch:0;}
     synchronized boolean current(long generation,long epoch){return current(generation)&&epoch==streamEpoch;}
@@ -43,7 +44,7 @@ final class VideoQueue {
     synchronized boolean offer(long generation,byte[] data,boolean key,long pts,long queuedAt,ShareGuard.Permit permit){return offer(generation,streamEpoch,data,key,pts,queuedAt,permit);}
     synchronized boolean offer(long generation,long epoch,byte[] data,boolean key,long pts,long queuedAt,ShareGuard.Permit permit){
         if(data==null)return false;
-        if(!current(generation,epoch)||!permit.allowed()||data.length==0||data.length>AvcBitstream.MAX_PACKET||pts<0||pts>901000000L){
+        if(!current(generation,epoch)||!permit.allowed()||data.length==0||data.length>AvcBitstream.MAX_PACKET||pts<0||pts>maxPts){
             Arrays.fill(data,(byte)0);return false;
         }
         if(key){
