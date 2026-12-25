@@ -9,7 +9,7 @@ jobs:
   manifesto-e-qa:
     name: Manifesto e protocolo do visualizador
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Obter fontes
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,3 +46,14 @@ jobs:
         run: |
           javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/QualityPolicy.java qa/java/br/com/dotconnect/QualityPolicyTest.java
           java -cp /tmp/dot-gate-test br.com.dotconnect.QualityPolicyTest
+      - name: Validar gate da demonstração manual
+        run: |
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/ManualDemoGate.java qa/java/br/com/dotconnect/ManualDemoGateTest.java
+          java -cp /tmp/dot-gate-test br.com.dotconnect.ManualDemoGateTest
+      - name: Compilar APK de homologação sem assinatura
+        run: |
+          sdkmanager "platforms;android-33" "build-tools;33.0.2"
+          bash build.sh
+          test -s build/aligned.apk
+          test ! -e build/dot-connect.apk
+          "$ANDROID_HOME/build-tools/33.0.2/aapt" dump badging build/aligned.apk | grep -F "package: name='br.com.dotconnect' versionCode='10' versionName='0.4.5'"
