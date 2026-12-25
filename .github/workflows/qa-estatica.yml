@@ -29,5 +29,5 @@ jobs:
           java -cp /tmp/dot-gate-test br.com.dotconnect.FrameSlotTest
       - name: Testar pareamento e interoperabilidade QR
         run: |
-          javac -cp deps/zxing-core-3.5.3.jar -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/PairingCode.java app/src/main/java/br/com/dotconnect/ScanGate.java qa/java/br/com/dotconnect/PairingCodeTest.java
+          javac -cp deps/zxing-core-3.5.3.jar -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/PairingCode.java app/src/main/java/br/com/dotconnect/ScanGate.java app/src/main/java/br/com/dotconnect/CameraSafety.java qa/java/br/com/dotconnect/PairingCodeTest.java
           python3 qa/qr_fixture.py | java -cp /tmp/dot-gate-test:deps/zxing-core-3.5.3.jar br.com.dotconnect.PairingCodeTest

@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private TextView addText(LinearLayout l,String s,int sp,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setPadding(0,dp(10),0,dp(8));l.addView(t,new LinearLayout.LayoutParams(-1,-2));return t;}
     private Button button(LinearLayout l,String s,View.OnClickListener click){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(click);b.setMinHeight(dp(48));l.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;}
     private void startScanner(){
+        if(!CameraSafety.clear()){toast("Câmera não liberada. Feche o aplicativo e tente novamente.");return;}
         if(consentPending||scannerPending||transitionPending||ProjectionService.isRunning())return;
         scannerPending=true;updateStatus();
         try{startActivityForResult(new Intent(this,ScannerActivity.class),SCAN_REQUEST);}
@@ -81,6 +82,7 @@ public final class MainActivity extends Activity {
             }}).show();
     }
     private void pairViewer(){
+        if(!CameraSafety.clear()){toast("Câmera não liberada. Feche o aplicativo e tente novamente.");return;}
         if(consentPending||scannerPending||transitionPending||ProjectionService.isRunning())return;
         LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(16),0,dp(16),0);
         android.widget.EditText ip=new android.widget.EditText(this), pin=new android.widget.EditText(this), token=new android.widget.EditText(this);
@@ -97,6 +99,7 @@ public final class MainActivity extends Activity {
     }
     private void clearPair(){remoteIp=null;remotePin=null;remoteToken=null;}
     private void requestSession(boolean sharing){
+        if(!CameraSafety.clear()){clearPair();toast("Câmera não liberada. Compartilhamento bloqueado.");return;}
         if(consentPending || scannerPending || transitionPending || ProjectionService.isRunning())return;
         if(!sharing)clearPair();
         if(((KeyguardManager)getSystemService(KEYGUARD_SERVICE)).isDeviceLocked()){clearPair();toast("Desbloqueie o aparelho antes de iniciar.");return;}
@@ -112,14 +115,15 @@ public final class MainActivity extends Activity {
         if(request==SCAN_REQUEST){
             if(!scannerPending)return;
             scannerPending=false;updateStatus();
+            if(!CameraSafety.clear()){toast("Câmera não liberada. Compartilhamento bloqueado.");return;}
             if(result==RESULT_OK&&data!=null){try{confirmScanned(PairingCode.parse(data.getStringExtra(ScannerActivity.EXTRA_PAYLOAD)));}catch(IllegalArgumentException e){toast("QR inválido.");}}
             return;
         }
         if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
     private void updateStatus(){
-        SessionGate.State state=ProjectionService.state();boolean active=state==SessionGate.State.ACTIVE;boolean idle=state==SessionGate.State.IDLE;
-        status.setText(state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?"Encerrando sessão…":active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
-        start.setEnabled(idle&&!consentPending&&!scannerPending&&!transitionPending);remote.setEnabled(idle&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(idle&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(active&&!transitionPending);preview.setEnabled(active&&!transitionPending);
+        SessionGate.State state=ProjectionService.state();boolean active=state==SessionGate.State.ACTIVE;boolean idle=state==SessionGate.State.IDLE;boolean canStart=idle&&CameraSafety.clear();
+        status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?"Encerrando sessão…":active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
+        start.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(active&&!transitionPending);preview.setEnabled(active&&!transitionPending);
         if(!active)hidePreview();else if(previewVisible){android.graphics.Bitmap frame=ProjectionService.copyPreview();if(frame!=null){if(previewBitmap!=null){previewImage.setImageDrawable(null);previewBitmap.recycle();}previewBitmap=frame;previewImage.setImageBitmap(frame);previewImage.setVisibility(View.VISIBLE);}preview.setText("Ocultar quadro");}
     }
     private void hidePreview(){previewVisible=false;if(previewImage!=null){previewImage.setImageDrawable(null);previewImage.setVisibility(View.GONE);}if(previewBitmap!=null){previewBitmap.recycle();previewBitmap=null;}if(preview!=null)preview.setText("Ver último quadro em memória");}

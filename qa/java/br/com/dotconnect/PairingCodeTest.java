@@ -20,6 +20,9 @@ public final class PairingCodeTest {
         reject("dotconnect:2:192.168.1.1:"+pin+":"+token);reject(null);
         ScanGate gate=new ScanGate();check(!gate.eligible(true));gate.resume();check(!gate.eligible(true));gate.surfaceReady();check(!gate.eligible(false));check(gate.eligible(true));
         gate.pause();check(!gate.eligible(true));gate.resume();check(gate.eligible(true));gate.surfaceGone();check(!gate.eligible(true));gate.surfaceReady();gate.finish();check(!gate.eligible(true));
+        check(CameraSafety.clear());check(CameraSafety.acquire());check(!CameraSafety.clear());check(!CameraSafety.acquire());
+        CameraSafety.cleanup(false);check(!CameraSafety.clear());check(!CameraSafety.acquire()); // release failure blocks scanner and sharing
+        CameraSafety.cleanup(true);check(CameraSafety.clear());check(CameraSafety.acquire());CameraSafety.cleanup(true);check(CameraSafety.clear());
         // Read a real QR matrix produced by the independently packaged Python qrcode library.
         BufferedReader reader=new BufferedReader(new InputStreamReader(System.in));
         ArrayList<String> rows=new ArrayList<String>();String line;

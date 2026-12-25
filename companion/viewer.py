@@ -324,7 +324,7 @@ class Viewer:
                     try:self.render_qr(s)
                     except (ValueError,RuntimeError,ImportError,tk.TclError):
                         self.status.config(text="QR indisponível; use dados manuais.")
-                        self.toggle_manual()
+                        # Manual disclosure requires the owner to press the button.
                 elif event=="connected" and not s.stop_event.is_set():
                     self.clear_pairing()
                     self.status.config(text="● Visualização ativa • sem gravação")

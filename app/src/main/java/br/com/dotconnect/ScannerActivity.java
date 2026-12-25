@@ -35,7 +35,7 @@ public final class ScannerActivity extends Activity implements SurfaceHolder.Cal
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(ProjectionService.state()!=SessionGate.State.IDLE){setResult(RESULT_CANCELED);finish();return;}
+        if(ProjectionService.state()!=SessionGate.State.IDLE||!CameraSafety.clear()){setResult(RESULT_CANCELED);finish();return;}
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setBackgroundColor(Color.rgb(21,23,25));
         status=new TextView(this);status.setTextColor(Color.WHITE);status.setTextSize(18);status.setPadding(20,20,20,20);status.setText("Aponte para o QR do seu próprio PC.");layout.addView(status);
         SurfaceView view=new SurfaceView(this);holder=view.getHolder();holder.addCallback(this);layout.addView(view,new LinearLayout.LayoutParams(-1,0,1));
@@ -59,6 +59,7 @@ public final class ScannerActivity extends Activity implements SurfaceHolder.Cal
     private void startCamera(){
         if(camera!=null||!gate.eligible(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED))return;
         if(ProjectionService.state()!=SessionGate.State.IDLE){cancelScan();return;}
+        if(!CameraSafety.acquire()){status.setText("Câmera ainda não liberada. Encerre o aplicativo.");return;}
         try{
             int rear=-1,orientation=90;Camera.CameraInfo info=new Camera.CameraInfo();
             for(int i=0;i<Camera.getNumberOfCameras();i++){Camera.getCameraInfo(i,info);if(info.facing==Camera.CameraInfo.CAMERA_FACING_BACK){rear=i;orientation=info.orientation;break;}}
@@ -74,15 +75,19 @@ public final class ScannerActivity extends Activity implements SurfaceHolder.Cal
             int rotation=getWindowManager().getDefaultDisplay().getRotation();int degrees=rotation==1?90:rotation==2?180:rotation==3?270:0;
             camera.setDisplayOrientation((orientation-degrees+360)%360);
             camera.setPreviewDisplay(holder);camera.setPreviewCallback(this);camera.startPreview();
-        }catch(Exception e){releaseCamera();if(status!=null)status.setText("Câmera indisponível. Cancele e use pareamento manual.");}
-    }
-    private void releaseCamera(){
-        Camera c=camera;camera=null;
-        if(c!=null){
-            try{c.setPreviewCallback(null);}catch(RuntimeException ignored){}
-            try{c.stopPreview();}catch(RuntimeException ignored){}
-            try{c.release();}catch(RuntimeException ignored){}
+        }catch(Exception e){
+            if(camera==null)CameraSafety.cleanup(true); // Camera.open did not return a handle.
+            boolean closed=releaseCamera();
+            if(status!=null)status.setText(closed?"Câmera indisponível. Cancele e use pareamento manual.":"Câmera não liberada. Encerre o aplicativo.");
         }
+    }
+    private boolean releaseCamera(){
+        Camera c=camera;
+        if(c==null)return CameraSafety.clear();
+        try{c.setPreviewCallback(null);}catch(RuntimeException ignored){}
+        try{c.stopPreview();}catch(RuntimeException ignored){}
+        try{c.release();camera=null;CameraSafety.cleanup(true);return true;}
+        catch(RuntimeException e){CameraSafety.cleanup(false);return false;}
     }
     private void cancelScan(){gate.finish();releaseCamera();setResult(RESULT_CANCELED);finish();}
     @Override public void onPreviewFrame(byte[] data,Camera source){
@@ -93,7 +98,12 @@ public final class ScannerActivity extends Activity implements SurfaceHolder.Cal
             PlanarYUVLuminanceSource image=new PlanarYUVLuminanceSource(data,width,height,0,0,width,height,false);
             Result decoded=decoder.decode(new BinaryBitmap(new HybridBinarizer(image)));
             String payload=decoded.getText();PairingCode.parse(payload);
-            gate.finish();releaseCamera();
+            gate.finish();
+            if(!releaseCamera()){
+                setResult(RESULT_CANCELED);
+                android.widget.Toast.makeText(this,"Câmera não liberada. Compartilhamento bloqueado.",android.widget.Toast.LENGTH_LONG).show();
+                finish();return;
+            }
             setResult(RESULT_OK,new Intent().putExtra(EXTRA_PAYLOAD,payload));finish();
         }catch(NotFoundException|ChecksumException|FormatException ignored){}
         catch(IllegalArgumentException e){status.setText("QR não reconhecido. Use o QR do Dot Connect.");}

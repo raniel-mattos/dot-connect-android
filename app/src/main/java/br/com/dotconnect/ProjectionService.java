@@ -30,7 +30,7 @@ public final class ProjectionService extends Service {
     private static volatile boolean running=false;
     private static final SessionGate GATE=new SessionGate();
     static SessionGate.State state(){return GATE.state();}
-    static boolean prepareStart(){return GATE.begin();}
+    static boolean prepareStart(){return CameraSafety.clear()&&GATE.begin();}
     static void cancelBeforeDispatch(){GATE.cancelledBeforeDispatch();}
     static boolean requestStop(){return GATE.stop();}
     private volatile long generation;
@@ -52,7 +52,7 @@ public final class ProjectionService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null||ACTION_STOP.equals(intent.getAction())){endSession();return START_NOT_STICKY;}
         if(!ACTION_START.equals(intent.getAction())||running||finishing){return START_NOT_STICKY;}
-        if(state()!=SessionGate.State.STARTING){endSession();return START_NOT_STICKY;}
+        if(state()!=SessionGate.State.STARTING||!CameraSafety.clear()){endSession();return START_NOT_STICKY;}
         Intent data=intent.getParcelableExtra(EXTRA_DATA);int result=intent.getIntExtra(EXTRA_CODE,Activity.RESULT_CANCELED);
         if(result!=Activity.RESULT_OK||data==null||!notificationsEnabled(getSystemService(NotificationManager.class))||getSystemService(KeyguardManager.class).isDeviceLocked()){endSession();return START_NOT_STICKY;}
         try{

@@ -2,7 +2,7 @@
 
 > Protótipo v0.3.0 (em revisão) · Java · MediaProjection · visualizador privado
 
-Aplicativo independente de visualização consentida da tela do próprio telefone. **Não integra o Dot/ChatGPT diretamente e não controla toques.** A v0.2 teve o visualizador iniciado em Windows e APK atualizado no Infinix; o pareamento manual foi reprovado pelo proprietário.
+Aplicativo independente de visualização consentida da tela do próprio telefone. **Não é um produto oficial da OpenAI ou do ChatGPT. Não integra o Dot/ChatGPT diretamente e não controla toques.** A v0.2 teve o visualizador iniciado em Windows e APK atualizado no Infinix; o pareamento manual foi reprovado pelo proprietário.
 
 ## v0.3.0: pareamento por QR local
 
