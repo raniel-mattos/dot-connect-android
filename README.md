@@ -1,8 +1,21 @@
 # Dot Connect — Android/PC
 
-> Protótipo v0.4.3 (em revisão) · Java · MediaProjection · MediaCodec hardware AVC/H.264 · visualizador privado
+> Protótipo: visualizador desktop 0.5 (em revisão), APK 0.4.3 · Java · MediaProjection · MediaCodec hardware AVC/H.264 · visualizador privado
 
-Aplicativo independente para visualizar consensualmente a tela do próprio telefone. **Não é produto oficial da OpenAI ou do ChatGPT. Não integra o Dot diretamente, não controla toques, não grava tela e não é acesso desassistido.**
+Aplicativo independente para visualizar consensualmente a tela do próprio telefone. **Não é produto oficial da OpenAI ou do ChatGPT. Não integra o Dot diretamente nem oferece acesso desassistido. O APK é somente visualização, sem gravação/entrada; o desktop 0.5 oferece controle de ponteiro local separado, com scrcpy autorizado.**
+
+
+## Visualizador desktop 0.5: controle manual local separado (sem mudança no APK)
+
+O APK 0.4.3 permanece **somente visualização** por MediaProjection e DCV3. O visualizador 0.5 mantém o modo H.264 existente e oferece um botão separado **Controle local**. Ele abre o scrcpy 5.2 oficial já instalado no Windows, em janela independente intitulada Dot Connect — Controle local, sem simular incorporação à mesma área de vídeo. O proprietário confirmou previamente funcionamento do scrcpy por ADB sem fio no Infinix X6852. A integração nova, por sua vez, ainda requer homologação física.
+
+- Somente após clique explícito, verifica o ZIP oficial e todos os arquivos extraídos do motor local; verifica versão/opções/ADB usando comandos informativos. Lista `adb devices -l` no servidor ADB **local** (loopback), sem parear, conectar, reconectar, TCP 5555, USB, root, shell ou instalação. Aceita apenas endpoint IPv4 RFC1918:porta válido, estado `device` e modelo Infinix X6852. Ignora aliases mDNS/USB, estados não autorizados e endpoints públicos; nenhuma seleção automática. O proprietário seleciona exatamente o aparelho conhecido e confirma o aviso. O endereço escolhido não é gravado.
+- Resolução máxima 720/960/1080 e FPS máximo 15/20 são escolhas explícitas para **controle local**, distintas da nitidez do APK. H.264 e bitrate alvo limitado; valores máximos não garantem capacidade/desempenho do hardware. Executa exclusivamente argv fixo validado (`shell=False`), caminho absoluto verificado e serial selecionado, sem comandos arbitrários, áudio, gravação ou sincronização automática de clipboard. Controle por ponteiro; teclado/gamepad desabilitados. O scrcpy original ainda possui atalhos manuais e arrastar/soltar arquivos: **não usar**. O wrapper não oferece tais funções nem pode bloquear universalmente diálogos sensíveis, atalhos do motor ou outras aplicações. Não abra senhas, OTP, pagamentos ou dados de clientes; atos sensíveis ficam com o proprietário no aparelho.
+- Não é acesso externo, sessão Dot permanente, nem API de controle remoto. Nenhum relay/servidor público ou provedor de suporte. A autorização ADB é ampla e controlada pelo Android; encerre a janela e revogue/esqueça o PC/desative Depuração sem fio quando terminar. Desconectar/encerrar o subprocesso não revoga a confiança. O visualizador não altera a configuração do Android nem gerencia pareamentos.
+- Modos exclusivos dentro do visualizador; recusa início se outro processo scrcpy estiver aberto no instante da verificação. Nenhum processo alheio é encerrado. Encerrar/fechar janela espera confirmação do processo próprio (cancelamento antes de lançamento, terminate/wait limitado e fallback de kill somente do handle próprio). Falha mantém controle bloqueado até confirmação; nenhuma reconexão automática. Não mata o daemon ADB, não lê chaves/arquivos do telefone, não captura/loga saídas sensíveis. A verificação de processo não é sandbox global do Windows; não execute outro scrcpy simultaneamente.
+- Para usar, veja INICIAR.txt e DEPENDENCIAS.txt. A preparação do motor é manual, com ZIP oficial SHA-256 fixado; não há downloads no launcher. Requer Python/arquitetura já compatível. Modo H.264 continua funcionando sem o motor externo instalado. Não utiliza RustDesk/TeamViewer.
+
+Testes mock de subprocess/GUI verificam consentimento, seleção, caminho/hash, argumentos, cancelamento/stop próprio, ausência de auto/injeção e exclusividade; nenhum teste automatizado opera o telefone real. APK permanece 0.4.3/code9, nenhuma nova assinatura é necessária.
 
 ## v0.4.3: vídeo H.264, rotação, nitidez e duração explícita
 
@@ -15,11 +28,11 @@ Aplicativo independente para visualizar consensualmente a tela do próprio telef
 
 - Na rotação, Android 14+ utiliza `MediaProjection.Callback.onCapturedContentResize`; Android 13 e anteriores observam alterações da tela padrão com DisplayListener. O thread proprietário destaca a Surface, libera o encoder anterior, configura outro hardware compatível e usa `VirtualDisplay.resize` + `setSurface` no mesmo display; nunca cria um segundo VirtualDisplay. Uma época de vídeo invalida GOP/config antigos imediatamente; o stream precisa de novo SPS/PPS + IDR e PTS monotônico. Registros já iniciados no TCP podem terminar, não podem ser retirados; o novo CONFIG invalida a imagem antiga do viewer.
 - O visualizador acompanha a proporção decodificada, aumenta/reduz a imagem para caber na janela (sem recortar barras pretas), permite maximizar ou F11/Esc; a barra compacta mantém Encerrar visível e esconde pareamento enquanto conectado. Resolução de origem permanece limitada ao hardware.
-- Atalhos: ChatGPT, Gmail, Proton Mail. Nenhum provedor externo ou captura de credenciais. Não há controle remoto do Android: `AccessibilityService.dispatchGesture` age globalmente e não permite garantir a exclusão de outras aplicações, diálogos de permissão ou credenciais; o piloto preserva apenas visualização consentida. Não há ADB, root, texto, clipboard ou comandos remotos.
+- Atalhos: ChatGPT, Gmail, Proton Mail. Nenhum provedor externo ou captura de credenciais. No APK e no modo H.264 não há controle remoto, ADB, root, texto, clipboard ou comandos remotos. `AccessibilityService.dispatchGesture` age globalmente e não permite garantir exclusão de outras aplicações/diálogos; não foi implementado. O controle local scrcpy separado no desktop tem as limitações explicitadas acima.
 
 - Duração sem limite é a opção pré-selecionada e visível no PC na v0.4.3, não é uma autorização automática nem sessão salva. A cada novo pareamento, o usuário precisa clicar “Gerar QR · Sem limite” (ou selecionar 15 min) no PC e confirmar explicitamente “Autorizar sem limite” no telefone, além do diálogo Android. A entrada manual também pede confirmação explícita após a seleção. Em entrada manual, a caixa de duração no telefone deve coincidir com a escolha no PC. QR continua 5 min/uso único, nenhuma reconexão automática; ambos os indicadores mostram a política selecionada e Encerrar permanece disponível. Bloqueio/desligamento da tela, revogação MediaProjection, ausência de notificação, desconexão ou ausência de ACK encerram imediatamente da mesma forma; não há captura após revogação. Limite PTS de 901.000.000 µs no modo finito; modo prolongado usa inteiro seguro de 53 bits (~285 anos, não é limite prático de duração). Operações de rede continuam com timeouts curtos. Encerrar pelo PC ou telefone destrói a sessão; novo QR exige novas escolhas.
 
-## Visualizador PC v0.4.3
+## Visualizador PC v0.5: modo de visualização DCV3
 
 Python CPython 3.12+ x64 regular, Tkinter e OpenSSL (Git for Windows path suportado). PyAV 19.1.0 original oficial, wheel ABI3 pinado; o decoder verifica SHA256 antes de extrair/importar a dependência nativa em diretório temporário, sem conteúdo de tela. qrcode 8.2 pinado. Não baixa nada ao parear. Não expõe porta pública nem inicia sessão automaticamente.
 
@@ -28,7 +41,7 @@ Python CPython 3.12+ x64 regular, Tkinter e OpenSSL (Git for Windows path suport
 3. Instale APK 0.4.3 sobre a versão anterior (não desinstale). Escaneie QR v3 no telefone, autorize câmera e depois diálogo MediaProjection.
 4. Teste somente tela pública sem dados sensíveis. Encerre no telefone ou PC; confirme que visualização e indicador somem. Teste lock, revogação, desconexão, app em segundo plano e tela estática.
 
-**Atualize APK e visualizador para 0.4.3** para receber os novos controles e padrão de duração. DCV3 é compatível com 0.4.2; rejeita v0.4.1/DCV2 e anteriores.
+**Use visualizador 0.5 e APK 0.4.3** para visualização e nitidez. DCV3 mantém compatibilidade com APK 0.4.2; rejeita v0.4.1/DCV2 e anteriores. O modo local de ponteiro não depende de nova versão do APK.
 
 ## Build e dependências
 

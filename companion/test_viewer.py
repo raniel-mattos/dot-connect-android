@@ -106,8 +106,8 @@ class ProtocolTest(unittest.TestCase):
             tk.Checkbutton.assert_called_once()
             self.assertEqual(tk.Checkbutton.call_args.kwargs["text"],"Sem limite de duração")
             self.assertEqual(tk.Checkbutton.call_args.kwargs["command"],v.update_duration_label)
-            self.assertEqual(tk.Button.call_args.kwargs["text"],"Gerar QR · Sem limite")
-            self.assertEqual(tk.Button.call_args.kwargs["command"],v.start)
+            qr_call=next(c for c in tk.Button.call_args_list if c.kwargs.get("text")=="Gerar QR · Sem limite")
+            self.assertEqual(qr_call.kwargs["command"],v.start)
             state["value"]=False
             v.update_duration_label()
             v.start_button.config.assert_called_with(text="Gerar QR · 15 min")

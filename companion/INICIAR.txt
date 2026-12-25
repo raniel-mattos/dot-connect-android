@@ -1,6 +1,6 @@
-DOT CONNECT — Visualizador privado 0.4.3 H.264
+DOT CONNECT — Visualizador privado 0.5 H.264 / Controle local
 
-1. Instale/extraia o pacote completo do visualizador 0.4.3 em uma pasta local. O protocolo 3 exige aplicativo e visualizador 0.4.2 ou posterior; versões anteriores ao protocolo 3 são rejeitadas.
+1. Instale/extraia o pacote completo do visualizador 0.5 em uma pasta local. O protocolo 3 exige aplicativo e visualizador 0.4.2 ou posterior; versões anteriores ao protocolo 3 são rejeitadas.
 2. Use Python 3.12 ou superior x64 regular, Tkinter, OpenSSL (ou Git for Windows) e os wheels oficiais incluídos. Não é necessário instalar bibliotecas globalmente.
 3. Abra ABRIR_VISUALIZADOR.bat. Escolha a rede privada do próprio PC (Wi-Fi preferido) e clique em Gerar QR. A opção “Sem limite de duração” já vem marcada; desmarque se preferir 15 minutos. Confira a duração no botão e clique em Gerar QR para iniciar o pareamento.
 4. No celular com Dot Connect 0.4.3, escaneie o QR e permita a captura de tela explicitamente. Confirme na tela do PC. O vídeo ocupa a área disponível e acompanha a orientação recebida, sem cortar a imagem. Maximize pela janela ou clique Tela cheia (F11); Esc volta ao tamanho normal. Encerrar permanece sempre acessível. O tamanho da janela não altera o vídeo enviado pelo celular.
@@ -12,4 +12,11 @@ DOT CONNECT — Visualizador privado 0.4.3 H.264
 Dependências do visualizador: qrcode 8.2, PyAV 19.1.0 oficiais, wheel verificado por SHA-256.
 PyAV importa a partir de uma pasta temporária de dependências; não contém quadros nem segredos.
 
-DEPENDÊNCIA: confirme que vendor contém av-19.1.0-cp312-abi3-win_amd64.whl original do PyPI (SHA256 em DEPENDENCIAS.txt), além do wheel qrcode. Prefira a versão 0.4.3 do visualizador. Nenhum download durante pareamento.
+DEPENDÊNCIA: confirme que vendor contém av-19.1.0-cp312-abi3-win_amd64.whl original do PyPI (SHA256 em DEPENDENCIAS.txt), além do wheel qrcode. Prefira a versão 0.5 do visualizador. Nenhum download durante pareamento.
+
+CONTROLE LOCAL (visualizador 0.5, opcional)
+O modo de visualização H.264 continua compatível com o APK 0.4.3 e não permite entrada remota.
+O botão Controle local usa apenas aparelhos cujo ADB sem fio já foi autorizado pelo proprietário em ambiente privado; não pareia, conecta ou reconecta por conta própria. O componente scrcpy e ADB são executados localmente, somente de forma explícita. É necessário ter as dependências verificadas disponíveis (consulte DEPENDENCIAS.txt).
+Clique Controle local, escolha o aparelho correto na lista (nenhum é escolhido automaticamente), resolução máxima 720/960/1080 e 15/20 quadros por segundo, e clique Abrir controle. Leia e confirme o aviso. O scrcpy abre em janela separada e permite controle de ponteiro em todo o aparelho escolhido, não apenas no Dot Connect. Teclado, áudio e gamepad são desativados na configuração do processo.
+A confiança ADB pode persistir depois da sessão: revogue o pareamento/desative a Depuração sem fio nas configurações Android quando não precisar. A sincronização automática da área de transferência é desativada; não use atalhos manuais de clipboard nem arraste arquivos para a janela, pois tais funções podem transferir dados.
+Não abra senhas, OTP, pagamentos nem informações de terceiros no controle. Encerrar na janela Dot Connect e fechar a janela de controle encerram somente o processo próprio. O Dot Connect aguarda a parada confirmada antes de abrir outro modo; se houver erro, tente Encerrar novamente. Não use os modos simultaneamente.
