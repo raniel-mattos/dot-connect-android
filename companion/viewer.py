@@ -20,6 +20,7 @@ from pathlib import Path
 from h264_decoder import Decoder, pair, receive_record, _load_av, CONFIG, pts_limit
 from display_fit import scale_ppm
 from control_flow import LocalFlow
+from command_bridge import Bridge, BridgeError
 
 PORT = 43871
 MAX_FRAME = 1024 * 1024
@@ -200,7 +201,7 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador 0.5 • H.264 / Controle local")
+        self.root.title("Dot Connect — visualizador 0.5.1 • H.264 / Controle local")
         self.root.configure(bg="#121212")
         self.root.geometry("720x820")
         self.root.minsize(290, 240)
@@ -219,6 +220,8 @@ class Viewer:
         self.pending_network=None
         self.control=LocalFlow()
         self.closing=False
+        self.bridge=Bridge()
+        self.bridge_target=None
         # Permanent compact controls above the canvas, including during fullscreen.
         self.toolbar=tk.Frame(root,bg="#121212")
         self.toolbar.pack(side="top",fill="x")
@@ -226,6 +229,8 @@ class Viewer:
         self.stop_button.pack(side="right",padx=3,pady=2)
         self.full_button=tk.Button(self.toolbar,text="Tela cheia",command=self.toggle_fullscreen)
         self.full_button.pack(side="right",padx=3,pady=2)
+        self.bridge_button=tk.Button(self.toolbar,text="Ponte local",command=self.toggle_bridge,state="disabled")
+        self.bridge_button.pack(side="right",padx=3,pady=2)
         self.status=tk.Label(self.toolbar,text="Detectando rede local…",bg="#121212",fg="#e6e6e6",anchor="w")
         self.status.pack(side="left",fill="x",expand=True,padx=4)
         self.setup=tk.Frame(root,bg="#121212")
@@ -274,6 +279,76 @@ class Viewer:
         self.root.protocol("WM_DELETE_WINDOW",self.close)
         self.root.after(30,self.refresh)
         self.refresh_networks()
+
+    def active_bridge_target(self):
+        """Only an already authorized active operation, never pairing or launch."""
+        if self.closing:return None
+        s=self.session
+        if s is not None and self.active_view and not s.stop_event.is_set() and not s.expired():
+            return s
+        if s is None and self.control.state=="active":
+            return self.control.runner
+        return None
+
+    def revoke_bridge(self):
+        self.bridge_target=None
+        self.bridge.close()
+
+    def toggle_bridge(self):
+        if self.bridge.active():
+            self.revoke_bridge()
+            self.refresh_bridge()
+            return
+        target=self.active_bridge_target()
+        if target is None:return
+        from tkinter import messagebox
+        confirmed=messagebox.askyesno("Autorizar ponte local por 15 minutos",
+            "Permite que ferramentas autorizadas no mesmo PC consultem o estado, alternem a tela cheia do visualizador ou solicitem Encerrar. Não permite tocar, digitar, abrir aplicativos do celular, iniciar sessões ou acessar credenciais. A autorização termina após 15 minutos, ao encerrar a sessão ou ao revogar. Outros processos da sua própria conta Windows também podem acessar esta ponte. Autorizar agora?",
+            parent=self.root,default="no")
+        if not confirmed or self.active_bridge_target() is not target:return
+        try:
+            self.bridge.start()
+            self.bridge_target=target
+        except (BridgeError,OSError):
+            self.revoke_bridge()
+            messagebox.showerror("Ponte local","Não foi possível autorizar a ponte local. Nenhuma nova autorização ativa.",parent=self.root)
+        self.refresh_bridge()
+
+    def bridge_command(self,command,value):
+        # The CLI capability is bound to this exact already active operation.
+        if not self.bridge.active() or self.bridge_target is None or self.active_bridge_target() is not self.bridge_target:
+            raise BridgeError("Sessão não autorizada")
+        state="viewing" if self.session is not None else "control"
+        if command=="status":
+            return {"state":state,"fullscreen":bool(self.fullscreen) if state=="viewing" else False}
+        if command=="fullscreen" and value in ("on","off") and state=="viewing":
+            desired=value=="on"
+            if self.fullscreen!=desired:self.toggle_fullscreen()
+            if self.fullscreen!=desired:raise BridgeError("Tela cheia indisponível")
+            return {"fullscreen":bool(self.fullscreen)}
+        if command=="stop" and value is None:
+            # Invalidate this lease before initiating shutdown. The bridge itself
+            # sends the terminal acknowledgment and revokes its listener.
+            self.bridge_target=None
+            self.stop(revoke_bridge=False)
+            return {"stop_requested":True}
+        raise BridgeError("Ação não permitida nesta sessão")
+
+    def refresh_bridge(self):
+        # Called on the Tk owner thread; no UI action from the socket thread.
+        if self.bridge.active():
+            if self.bridge_target is None or self.active_bridge_target() is not self.bridge_target:
+                self.revoke_bridge()
+            else:
+                self.bridge.poll(self.bridge_command)
+        elif self.bridge_target is not None:
+            self.revoke_bridge()
+        active=self.bridge.active()
+        if active:
+            remaining=max(0,int(self.bridge.remaining()))
+            self.bridge_button.config(text=f"Ponte ativa {remaining//60:02d}:{remaining%60:02d} • Revogar",state="normal")
+        else:
+            self.bridge_button.config(text="Autorizar ponte local",state="normal" if self.active_bridge_target() is not None else "disabled")
 
     def resized(self,event):
         if self.active_view:
@@ -534,7 +609,8 @@ class Viewer:
         self.source_epoch=None
         self.resize_pending=False
 
-    def stop(self):
+    def stop(self,revoke_bridge=True):
+        if revoke_bridge and getattr(self,"bridge",None) is not None:self.revoke_bridge()
         if self.local_busy():
             self.control.stop()
             self.control_launch.config(state="disabled")
@@ -613,6 +689,7 @@ class Viewer:
                     except Exception:
                         self.last_error="Falha na visualização"
                         self.stop()
+        self.refresh_bridge()
         self.root.after(30,self.refresh)
 
 if __name__ == "__main__":
