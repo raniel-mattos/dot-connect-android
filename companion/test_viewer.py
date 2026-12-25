@@ -1,6 +1,7 @@
 import hashlib, socket, ssl, struct, subprocess, tempfile, time, threading, unittest, shutil
 from fractions import Fraction
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+import viewer
 from pathlib import Path
 from viewer import private_ip, pairing_payload, qr_matrix, Session, PAIR_WINDOW, MAX_SESSION
 from h264_decoder import (_load_av,pair, receive_record, HEADER, MAGIC, MAX_FRAME, MAX_CONFIG,
@@ -87,6 +88,39 @@ class ProtocolTest(unittest.TestCase):
                 self.assertIsNotNone(d.process(DELTA,future+50000,self.records[2][2]))
                 with self.assertRaises(ValueError):d.process(DELTA,MAX_PTS_UNLIMITED+1,self.records[2][2])
 
+    def test_gui_default_is_visible_and_requires_explicit_start(self):
+        tk=Mock(); ttk=Mock(); root=Mock()
+        state={"value":False}
+        var=Mock()
+        var.get.side_effect=lambda:state["value"]
+        var.set.side_effect=lambda value:state.update(value=value)
+        def boolean_var(value):
+            state["value"]=value
+            return var
+        tk.BooleanVar.side_effect=boolean_var
+        with patch.object(viewer,"tk",tk,create=True), patch.object(viewer,"ttk",ttk,create=True), \
+             patch.object(viewer.Viewer,"refresh_networks"),patch.object(viewer,"Session") as session:
+            v=viewer.Viewer(root)
+            self.assertTrue(var.get())
+            session.assert_not_called()
+            tk.Checkbutton.assert_called_once()
+            self.assertEqual(tk.Checkbutton.call_args.kwargs["text"],"Sem limite de duração")
+            self.assertEqual(tk.Checkbutton.call_args.kwargs["command"],v.update_duration_label)
+            self.assertEqual(tk.Button.call_args.kwargs["text"],"Gerar QR · Sem limite")
+            self.assertEqual(tk.Button.call_args.kwargs["command"],v.start)
+            state["value"]=False
+            v.update_duration_label()
+            v.start_button.config.assert_called_with(text="Gerar QR · 15 min")
+            session.assert_not_called()
+            v.reset_duration_choice()
+            self.assertTrue(var.get())
+            v.start_button.config.assert_called_with(text="Gerar QR · Sem limite")
+            session.assert_not_called()
+            v.ip.get.return_value="192.168.1.2"
+            v.start()
+            session.assert_called_once_with("192.168.1.2",1)
+            session.return_value.start.assert_called_once()
+
     def test_duration_deadline_and_unlimited_stop(self):
         finite=Session("192.168.1.2")
         forever=Session("192.168.1.2",1)
@@ -171,6 +205,25 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(len(sizes),10)
         self.assertEqual(sess.epoch,2)
         self.assertEqual(sess.frames.get_nowait()[0],2)
+        self.assertEqual(d.last_pts,450000)
+
+    def test_hd_rotation_decode_and_fit(self):
+        from display_fit import fit_size, ppm_size, scale_ppm
+        d=Decoder()
+        count=0
+        configs=[]
+        for w,h,start_pts in ((454,960,0),(1080,510,250000)):
+            for kind,pts,data in fixture(w,h,start_pts):
+                if kind==CONFIG and d.config!=data:configs.append(data)
+                image=d.process(kind,pts,data)
+                if image:
+                    self.assertEqual(ppm_size(image)[:2],(w,h))
+                    scaled=scale_ppm(image,1366,700)
+                    self.assertEqual(ppm_size(scaled)[:2],fit_size(w,h,1366,700))
+                    count+=1
+        self.assertEqual(count,10)
+        self.assertEqual(len(configs),2)
+        self.assertNotEqual(configs[0],configs[1])
         self.assertEqual(d.last_pts,450000)
 
     def test_nal_pts_and_config_validation(self):

@@ -199,7 +199,7 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador H.264 0.4.2")
+        self.root.title("Dot Connect — visualizador H.264 0.4.3")
         self.root.configure(bg="#121212")
         self.root.geometry("720x820")
         self.root.minsize(290, 240)
@@ -235,11 +235,11 @@ class Viewer:
         self.manual_button=tk.Button(self.setup,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
         self.manual_button.pack(pady=5)
         self.pair_info=tk.Text(self.setup,height=5,width=76,bg="#202020",fg="#ffffff",state="disabled")
-        self.unlimited=tk.BooleanVar(value=False)
-        self.duration_check=tk.Checkbutton(self.setup,text="Sem limite de duração (opcional)",variable=self.unlimited,
+        self.unlimited=tk.BooleanVar(value=True)
+        self.duration_check=tk.Checkbutton(self.setup,text="Sem limite de duração",variable=self.unlimited,command=self.update_duration_label,
             bg="#121212",fg="#e6e6e6",selectcolor="#202020",activebackground="#121212",activeforeground="#ffffff")
         self.duration_check.pack(pady=4)
-        self.start_button=tk.Button(self.setup,text="Gerar QR (5 min)",command=self.start)
+        self.start_button=tk.Button(self.setup,text="Gerar QR · Sem limite",command=self.start)
         self.start_button.pack()
         self.image=tk.Canvas(root,bg="#121212",highlightthickness=0,borderwidth=0)
         self.image_item=self.image.create_image(0,0,anchor="center")
@@ -359,6 +359,14 @@ class Viewer:
         self.pair_info.insert("1.0",value)
         self.pair_info.config(state="disabled")
 
+    def update_duration_label(self):
+        self.start_button.config(text="Gerar QR · Sem limite" if self.unlimited.get() else "Gerar QR · 15 min")
+
+    def reset_duration_choice(self):
+        self.unlimited.set(True)
+        self.update_duration_label()
+        self.duration_check.config(state="normal")
+
     def start(self):
         if self.session is not None: return
         try: self.session=Session(self.choices.get(self.ip.get().strip(),self.ip.get().strip()),int(self.unlimited.get()))
@@ -447,8 +455,7 @@ class Viewer:
                     terminal_text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR."
                     self.status.config(text=terminal_text)
                     self.session=None
-                    self.unlimited.set(False)
-                    self.duration_check.config(state="normal")
+                    self.reset_duration_choice()
                     self.start_button.config(state="normal")
                     self.network_button.config(state="disabled" if self.discovering else "normal")
                     if self.pending_network is not None:
