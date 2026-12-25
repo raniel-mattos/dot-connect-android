@@ -30,19 +30,29 @@ public final class ProjectionService extends Service {
     };
     private static final SessionGate GATE=new SessionGate();
     private static volatile boolean running,remoteRequested,remoteConnected;
+    private static volatile ProjectionService activeService;
     private static volatile String lastStopReason="Nenhuma sessão encerrada neste processo.";
     static String lastStopReason(){return lastStopReason;}
     static SessionGate.State state(){return GATE.state();}
     static boolean prepareStart(){return CameraSafety.clear()&&GATE.begin();}
     static void cancelBeforeDispatch(){GATE.cancelledBeforeDispatch();}
-    static boolean requestStop(){if(!GATE.stop())return false;lastStopReason="Encerrada pelo usuário";return true;}
+    static boolean requestStop(){
+        if(!GATE.stop())return false;
+        lastStopReason="Encerrada pelo usuário";
+        ProjectionService s=activeService;if(s!=null)s.revokeImmediately();
+        return true;
+    }
     static boolean isRunning(){return state()!=SessionGate.State.IDLE;}
     static boolean isRemoteRequested(){return remoteRequested;}
     static boolean isRemoteConnected(){return remoteConnected;}
-    static Bitmap copyPreview(){return state()==SessionGate.State.ACTIVE?FRAMES.copyActive(COPY_FRAME):null;}
+    static Bitmap copyPreview(){
+        ProjectionService s=activeService;
+        return s!=null&&s.shareAllowed()?FRAMES.copy(s.generation,COPY_FRAME,s.permit):null;
+    }
 
     private final CaptureGate capture=new CaptureGate();
-    private volatile long generation;
+    private volatile long generation,deadline;
+    private final ShareGuard.Permit permit=new ShareGuard.Permit(){public boolean allowed(){return shareAllowed();}};
     private volatile boolean finishing;
     private MediaProjection projection;
     private VirtualDisplay display;
@@ -58,10 +68,7 @@ public final class ProjectionService extends Service {
     private final Runnable expiry=new Runnable(){public void run(){endSession("Limite de 15 minutos");}};
     private final Runnable monitor=new Runnable(){public void run(){
         if(!running||finishing)return;
-        NotificationManager nm=getSystemService(NotificationManager.class);
-        KeyguardManager km=getSystemService(KeyguardManager.class);
-        if(!notificationsEnabled(nm)){endSession("Notificação revogada");return;}
-        if(km.isDeviceLocked()){endSession("Tela bloqueada");return;}
+        if(!shareAllowed()){endSession("Sessão não autorizada: bloqueio, suspensão, notificação ou prazo");return;}
         RemoteViewer current=viewer;
         if(current!=null&&current.expired()){endSession("Visualizador deixou de responder");return;}
         main.postDelayed(this,2000);
@@ -70,25 +77,47 @@ public final class ProjectionService extends Service {
     private final MediaProjection.Callback callback=new MediaProjection.Callback(){@Override public void onStop(){endSession("Captura revogada pelo Android");}};
     private final Runnable sendTick=new Runnable(){public void run(){
         final RemoteViewer connection=viewer;
-        if(!running||finishing||connection==null||!FRAMES.isCurrent(generation))return;
+        if(connection==null||finishing)return;
         Bitmap frame=null;
         try{
-            if(getSystemService(KeyguardManager.class).isDeviceLocked()){
-                main.post(new Runnable(){public void run(){endSession("Tela bloqueada");}});return;
-            }
-            frame=FRAMES.copy(generation,COPY_FRAME);
-            // A still screen may not produce another ImageReader callback. Sending the newest
-            // valid frame on a timer keeps the existing TLS protocol alive without new capture.
-            if(frame!=null&&running&&!finishing&&FRAMES.isCurrent(generation)){
-                if(getSystemService(KeyguardManager.class).isDeviceLocked()){main.post(new Runnable(){public void run(){endSession("Tela bloqueada");}});return;}
-                connection.send(frame);
+            if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para envio");return;}
+            frame=FRAMES.copy(generation,COPY_FRAME,permit);
+            if(frame!=null){
+                if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para envio");return;}
+                connection.send(frame,permit);
             }
         }catch(Exception e){fail("Falha no envio",e);return;}
         catch(OutOfMemoryError e){fail("Memória insuficiente no envio",e);return;}
         finally{if(frame!=null&&!frame.isRecycled())frame.recycle();}
         Handler handler=transportHandler;
-        if(running&&!finishing&&handler!=null)handler.postDelayed(this,frame==null?200: SEND_INTERVAL_MS);
+        if(shareAllowed()&&handler!=null)handler.postDelayed(this,frame==null?200:SEND_INTERVAL_MS);
+        else revokeFromWorker("Sessão não autorizada para envio");
     }};
+
+    private boolean shareAllowed(){
+        if(activeService!=this||state()!=SessionGate.State.ACTIVE||!running||finishing||!FRAMES.isCurrent(generation))return false;
+        try{
+            PowerManager power=getSystemService(PowerManager.class);
+            KeyguardManager keyguard=getSystemService(KeyguardManager.class);
+            boolean interactive=power.isInteractive(),unlocked=!keyguard.isDeviceLocked();
+            boolean indicator=notificationsEnabled(getSystemService(NotificationManager.class));
+            // Read lifecycle/generation/deadline after system calls, just before allowing the operation.
+            return ShareGuard.allowed(state(),running,finishing,FRAMES.isCurrent(generation),
+                interactive,unlocked,indicator,SystemClock.elapsedRealtime(),deadline);
+        }catch(RuntimeException e){return false;}
+    }
+    private void revokeImmediately(){
+        if(activeService==this)running=false;
+        RemoteViewer c=viewer;if(c!=null)c.abort(); // close raw socket first, no TLS/ACK wait
+        FRAMES.end(generation); // invalidate generation before any future frame copy or publication
+    }
+    private void revokeFromWorker(final String reason){
+        if(activeService!=this||finishing)return;
+        // A user stop has already invalidated the gate and closed the socket. Do not replace its reason.
+        if(!GATE.stop())return;
+        lastStopReason=reason;revokeImmediately();
+        Handler h=main;if(h!=null)h.post(new Runnable(){public void run(){endSession(reason);}});
+    }
 
     static void createChannel(Context context){
         NotificationManager n=context.getSystemService(NotificationManager.class);
@@ -102,7 +131,7 @@ public final class ProjectionService extends Service {
         NotificationChannel c=n.getNotificationChannel(CHANNEL);
         return n.areNotificationsEnabled()&&c!=null&&c.getImportance()!=NotificationManager.IMPORTANCE_NONE;
     }
-    @Override public void onCreate(){super.onCreate();main=new Handler(Looper.getMainLooper());createChannel(this);}
+    @Override public void onCreate(){super.onCreate();main=new Handler(Looper.getMainLooper());activeService=this;createChannel(this);}
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null||ACTION_STOP.equals(intent.getAction())){endSession("Encerrada pelo usuário");return START_NOT_STICKY;}
         if(!ACTION_START.equals(intent.getAction())||running||finishing)return START_NOT_STICKY;
@@ -130,13 +159,15 @@ public final class ProjectionService extends Service {
             captureHandler=new Handler(captureWorker.getLooper());
             reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);
             reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener(){public void onImageAvailable(ImageReader source){onFrame(source);}},captureHandler);
-            generation=FRAMES.begin();capture.enable();running=true;
+            generation=FRAMES.begin();deadline=SystemClock.elapsedRealtime()+MAX_SESSION_MS;capture.enable();running=true;
             display=projection.createVirtualDisplay("Dot Connect",w,h,metrics.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,main);
             if(display==null){endSession("Display indisponível");return START_NOT_STICKY;}
             IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
             if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,filter);
             receiverRegistered=true;
             if(!GATE.activate()){endSession("Estado de sessão inválido");return START_NOT_STICKY;}
+            final ImageReader initialReader=reader;
+            captureHandler.post(new Runnable(){public void run(){onFrame(initialReader);}});
             if(viewer!=null)startTransport(viewer);
             main.postDelayed(expiry,MAX_SESSION_MS);main.postDelayed(monitor,2000);
         }catch(RuntimeException e){endSession("Falha no início: "+e.getClass().getSimpleName());}
@@ -148,8 +179,8 @@ public final class ProjectionService extends Service {
         transportHandler=new Handler(transportWorker.getLooper());
         transportHandler.post(new Runnable(){public void run(){
             try{
-                connection.connect();
-                if(!running||finishing||!FRAMES.isCurrent(generation))return;
+                connection.connect(permit);
+                if(!shareAllowed()){revokeFromWorker("Sessão não autorizada após conexão");return;}
                 main.post(new Runnable(){public void run(){if(running&&!finishing&&state()==SessionGate.State.ACTIVE)remoteConnected=true;}});
                 sendTick.run();
             }catch(Exception e){fail("Falha de conexão",e);}
@@ -162,14 +193,15 @@ public final class ProjectionService extends Service {
         return new Notification.Builder(this,CHANNEL).setContentTitle(viewer==null?"Dot Connect • captura local":"Dot Connect • compartilhamento remoto").setContentText(viewer==null?"Nenhuma imagem enviada. Encerrar para parar.":"Visualizador pareado: "+viewer.ip+" • Encerrar para parar.").setSmallIcon(android.R.drawable.ic_menu_camera).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open).addAction(new Notification.Action.Builder(null,"Encerrar",stop).build()).build();
     }
     private void onFrame(final ImageReader source){
-        if(!running||finishing||!FRAMES.isCurrent(generation))return;
+        if(state()!=SessionGate.State.ACTIVE||finishing)return;
+        if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para captura");return;}
         try{
             // readAndClose is the ONLY place that accesses the native image/plane. The lock
             // excludes ImageReader.close() and is released before frame publication/network.
             Bitmap b=capture.read(new CaptureGate.Read<Bitmap>(){public Bitmap read(){return readAndClose(source);}});
             if(b==null)return;
-            if(finishing||!running){b.recycle();return;}
-            FRAMES.publish(generation,b);
+            if(!shareAllowed()){b.recycle();revokeFromWorker("Sessão não autorizada para publicar quadro");return;}
+            if(!FRAMES.publish(generation,b,permit))revokeFromWorker("Sessão não autorizada para publicar quadro");
         }catch(RuntimeException e){fail("Falha na leitura de tela",e);}
         catch(OutOfMemoryError e){fail("Memória insuficiente na captura",e);}
     }
@@ -202,11 +234,11 @@ public final class ProjectionService extends Service {
     private void fail(final String stage,final Throwable error){
         // Never include exception text, addresses, tokens, frame data or stack traces.
         final String reason=stage+": "+error.getClass().getSimpleName();
-        Handler h=main;if(h!=null)h.post(new Runnable(){public void run(){endSession(reason);}});
+        revokeFromWorker(reason);
     }
     private void endSession(String reason){
         if(finishing)return;
-        finishing=true;lastStopReason=reason;Log.i(TAG,reason);GATE.stop();cleanup();stopSelf();
+        finishing=true;lastStopReason=reason;Log.i(TAG,reason);GATE.stop();revokeImmediately();cleanup();stopSelf();
     }
     private boolean cleanup(){
         running=false;FRAMES.end(generation);remoteConnected=false;remoteRequested=false;
@@ -232,7 +264,7 @@ public final class ProjectionService extends Service {
     }
     @Override public void onDestroy(){
         if(!finishing&&state()!=SessionGate.State.STOPPING){lastStopReason="Serviço encerrado pelo Android ou pela tela de recentes";Log.i(TAG,lastStopReason);}
-        finishing=true;GATE.stop();boolean complete=cleanup();super.onDestroy();GATE.completed(complete);
+        finishing=true;GATE.stop();revokeImmediately();boolean complete=cleanup();super.onDestroy();if(activeService==this)activeService=null;GATE.completed(complete);
     }
     @Override public void onTaskRemoved(Intent root){endSession("Tarefa removida");super.onTaskRemoved(root);}
     @Override public IBinder onBind(Intent i){return null;}

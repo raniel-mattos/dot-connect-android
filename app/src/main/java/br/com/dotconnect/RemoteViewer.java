@@ -12,9 +12,7 @@ import android.os.SystemClock;
 final class RemoteViewer {
     static final int PORT=43871, MAX_FRAME=1024*1024;
     final String ip, fingerprint, token;
-    private volatile Socket socket;
-    private Socket rawTransport;
-    private volatile boolean closed;
+    private final TransportSockets sockets=new TransportSockets();
     private volatile long lastAck=SystemClock.elapsedRealtime();
     private DataInputStream in;
     private DataOutputStream out;
@@ -23,7 +21,8 @@ final class RemoteViewer {
         this.ip=code.ip;this.fingerprint=code.pin;this.token=code.token;
     }
     boolean expired(){return SystemClock.elapsedRealtime()-lastAck>10000L;}
-    void connect() throws Exception {
+    void connect(ShareGuard.Permit permit) throws Exception {
+        if(sockets.isClosed()||!permit.allowed())throw new FrameTransport.Revoked();
         X509TrustManager trust=new X509TrustManager(){
             public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
             public void checkClientTrusted(X509Certificate[] c,String a)throws CertificateException{throw new CertificateException("Client trust unsupported");}
@@ -39,36 +38,32 @@ final class RemoteViewer {
             }
         };
         SSLContext ctx=SSLContext.getInstance("TLS");ctx.init(null,new TrustManager[]{trust},new SecureRandom());
-        Socket raw=new Socket();publishRaw(raw);
+        Socket raw=new Socket();sockets.attachRaw(raw);
         raw.connect(new InetSocketAddress(ip,PORT),4000);raw.setSoTimeout(5000);
         SSLSocket tls=(SSLSocket)ctx.getSocketFactory().createSocket(raw,ip,PORT,true);
-        publish(tls);
+        sockets.attachWrapped(tls);
         java.util.ArrayList<String> protocols=new java.util.ArrayList<>();
         for(String p:tls.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))protocols.add(p);
         tls.setEnabledProtocols(protocols.toArray(new String[0]));tls.setSoTimeout(5000);tls.startHandshake();
+        if(sockets.isClosed()||!permit.allowed()){abort();throw new FrameTransport.Revoked();}
         in=new DataInputStream(tls.getInputStream());out=new DataOutputStream(tls.getOutputStream());
+        if(sockets.isClosed()||!permit.allowed()){abort();throw new FrameTransport.Revoked();}
         out.write(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII));out.flush();
         if(in.readUnsignedByte()!=1)throw new IOException("Pairing rejected");
         lastAck=SystemClock.elapsedRealtime();
     }
-    void send(Bitmap frame) throws IOException {
-        if(closed||out==null)throw new IOException("Not connected");
+    void send(Bitmap frame,final ShareGuard.Permit permit)throws IOException {
+        if(sockets.isClosed()||out==null||!permit.allowed())throw new FrameTransport.Revoked();
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         if(!frame.compress(Bitmap.CompressFormat.PNG,100,bytes))throw new IOException("Encoding failed");
         byte[] payload=bytes.toByteArray();
         if(payload.length==0||payload.length>MAX_FRAME)throw new IOException("Frame size exceeded");
-        out.writeInt(payload.length);out.write(payload);out.flush();
-        if(in.readUnsignedByte()!=1)throw new IOException("Viewer disconnected");
+        // Revalidate after potentially long PNG compression, before header/payload writes.
+        try{FrameTransport.send(out,in,payload,new ShareGuard.Permit(){
+            public boolean allowed(){return !sockets.isClosed()&&permit.allowed();}
+        });}catch(FrameTransport.Revoked e){abort();throw e;}
         lastAck=SystemClock.elapsedRealtime();
     }
-    private synchronized void publishRaw(Socket raw)throws IOException{if(closed){raw.close();throw new IOException("Closed");}rawTransport=raw;socket=raw;}
-    private synchronized void publish(Socket s)throws IOException{if(closed){s.close();throw new IOException("Closed");}socket=s;}
-    synchronized boolean close(){
-        closed=true;boolean ok=true;
-        // Close the raw transport first to unblock a TLS read/write/handshake before close_notify.
-        if(rawTransport!=null)try{rawTransport.close();}catch(IOException ignored){ok=rawTransport.isClosed();}
-        Socket s=socket;
-        if(s!=null&&s!=rawTransport)try{s.close();}catch(IOException ignored){ok&=s.isClosed();}
-        return ok;
-    }
+    boolean abort(){return sockets.abort();}
+    boolean close(){return sockets.close();}
 }

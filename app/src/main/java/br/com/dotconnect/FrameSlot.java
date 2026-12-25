@@ -15,14 +15,14 @@ final class FrameSlot<T> {
         return active;
     }
     synchronized boolean isCurrent(long generation){return generation!=0&&generation==active;}
-    synchronized boolean publish(long generation,T frame){
-        if(!isCurrent(generation)){disposer.dispose(frame);return false;}
+    synchronized boolean publish(long generation,T frame,ShareGuard.Permit permit){
+        if(!isCurrent(generation)||!permit.allowed()){disposer.dispose(frame);return false;}
         clear();latest=frame;return true;
     }
-    synchronized T copy(long generation,Copier<T> copier){
-        return isCurrent(generation)&&latest!=null?copier.copy(latest):null;
+    synchronized T copy(long generation,Copier<T> copier,ShareGuard.Permit permit){
+        return isCurrent(generation)&&latest!=null&&permit.allowed()?copier.copy(latest):null;
     }
-    synchronized T copyActive(Copier<T> copier){return copy(active,copier);}
+    synchronized T copyActive(Copier<T> copier,ShareGuard.Permit permit){return copy(active,copier,permit);}
     synchronized void end(long generation){
         if(!isCurrent(generation))return;
         active=0;clear();
