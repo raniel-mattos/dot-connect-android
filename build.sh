@@ -17,10 +17,21 @@ fi
 cp build/base.apk build/unsigned.apk
 (cd build/dex && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
-if [[ ! -f build/debug.jks ]]; then
-  keytool -genkeypair -keystore build/debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=BR' >/dev/null
+# Signing must use the original version 0.1 signer, never silently generate a replacement.
+if [[ -z "${DOTCONNECT_KEYSTORE:-}" ]]; then
+  echo "APK não assinado: build/aligned.apk. Informe DOTCONNECT_KEYSTORE para atualizar a instalação."
+  exit 0
 fi
-"$BT/apksigner" sign --ks build/debug.jks --ks-pass pass:android --key-pass pass:android --out build/dot-connect.apk build/aligned.apk
-"$BT/apksigner" verify --verbose build/dot-connect.apk
+[[ -f "$DOTCONNECT_KEYSTORE" ]] || { echo "Chave original não encontrada"; exit 1; }
+: "${DOTCONNECT_KS_PASS:?Defina senha da chave via ambiente}"
+: "${DOTCONNECT_KEY_PASS:?Defina senha da chave via ambiente}"
+"$BT/apksigner" sign --ks "$DOTCONNECT_KEYSTORE" --ks-key-alias "${DOTCONNECT_KEY_ALIAS:-androiddebugkey}" --ks-pass env:DOTCONNECT_KS_PASS --key-pass env:DOTCONNECT_KEY_PASS --out build/candidate.apk build/aligned.apk
+expected="3e25ba1fa6ecbb23ede6df46d7f133ac38b4f983738d866d203b3979ff3cd576"
+if ! "$BT/apksigner" verify --verbose --print-certs build/candidate.apk | grep -F "Signer #1 certificate SHA-256 digest: $expected"; then
+  rm -f build/candidate.apk
+  echo "Certificado incompatível com v0.1.0; atualização não gerada."
+  exit 1
+fi
+mv build/candidate.apk build/dot-connect.apk
 "$BT/aapt" dump badging build/dot-connect.apk | head -n 20
 sha256sum build/dot-connect.apk
