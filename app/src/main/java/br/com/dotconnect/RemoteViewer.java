@@ -13,6 +13,7 @@ final class RemoteViewer {
     static final int PORT=43871, MAX_FRAME=1024*1024;
     final String ip, fingerprint, token;
     private volatile Socket socket;
+    private Socket rawTransport;
     private volatile boolean closed;
     private volatile long lastAck=SystemClock.elapsedRealtime();
     private DataInputStream in;
@@ -38,7 +39,7 @@ final class RemoteViewer {
             }
         };
         SSLContext ctx=SSLContext.getInstance("TLS");ctx.init(null,new TrustManager[]{trust},new SecureRandom());
-        Socket raw=new Socket();publish(raw);
+        Socket raw=new Socket();publishRaw(raw);
         raw.connect(new InetSocketAddress(ip,PORT),4000);raw.setSoTimeout(5000);
         SSLSocket tls=(SSLSocket)ctx.getSocketFactory().createSocket(raw,ip,PORT,true);
         publish(tls);
@@ -60,6 +61,14 @@ final class RemoteViewer {
         if(in.readUnsignedByte()!=1)throw new IOException("Viewer disconnected");
         lastAck=SystemClock.elapsedRealtime();
     }
+    private synchronized void publishRaw(Socket raw)throws IOException{if(closed){raw.close();throw new IOException("Closed");}rawTransport=raw;socket=raw;}
     private synchronized void publish(Socket s)throws IOException{if(closed){s.close();throw new IOException("Closed");}socket=s;}
-    synchronized boolean close(){closed=true;Socket s=socket;if(s!=null)try{s.close();}catch(IOException ignored){return s.isClosed();}return true;}
+    synchronized boolean close(){
+        closed=true;boolean ok=true;
+        // Close the raw transport first to unblock a TLS read/write/handshake before close_notify.
+        if(rawTransport!=null)try{rawTransport.close();}catch(IOException ignored){ok=rawTransport.isClosed();}
+        Socket s=socket;
+        if(s!=null&&s!=rawTransport)try{s.close();}catch(IOException ignored){ok&=s.isClosed();}
+        return ok;
+    }
 }

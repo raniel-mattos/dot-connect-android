@@ -1,8 +1,18 @@
 # Dot Connect — Android
 
-> Protótipo v0.3.0 (em revisão) · Java · MediaProjection · visualizador privado
+> Protótipo v0.3.1 (em revisão) · Java · MediaProjection · visualizador privado
 
 Aplicativo independente de visualização consentida da tela do próprio telefone. **Não é um produto oficial da OpenAI ou do ChatGPT. Não integra o Dot/ChatGPT diretamente e não controla toques.** A v0.2 teve o visualizador iniciado em Windows e APK atualizado no Infinix; o pareamento manual foi reprovado pelo proprietário.
+
+## v0.3.1: estabilidade de captura
+
+O proprietário confirmou instalação v0.3, pareamento QR e vários quadros de um aplicativo de teste, seguidos de travamento durante uso em segundo plano. Sem relatório de erro, a causa exata não foi determinada. Foi identificado risco concreto da versão anterior: o ImageReader podia ser fechado na thread principal enquanto uma Image/ByteBuffer nativa ainda estava em uso, inclusive durante envio de rede ([referência Android ImageReader](https://developer.android.com/reference/android/media/ImageReader#close())).
+
+- Leitura/cópia/fechamento de Image em bloco sincronizado exclusivo, sem PNG/TLS no bloco; release de reader/display não ocorre durante leitura.
+- Threads separadas para captura e transporte. O último quadro da sessão válida pode ser reenviado a cada segundo para evitar timeout em tela estática, sem nova captura nem persistência. Stop/revogação/bloqueio/limite invalidam quadro e fecham socket bruto antes do TLS; protocolo inalterado.
+- Permissão normal de foreground service mediaProjection explícita conforme [guia Android](https://developer.android.com/media/grow/media-projection), sem alterar target 33, sem consentimento automático. Minimizar/home mantém a sessão autorizada; remover a tarefa, bloquear ou revogar encerra.
+- Diagnóstico opcional mostra apenas último motivo interno e, em API 30+, motivo/status/data de saída do próprio processo informado pelo Android. Sem trace, logs pessoais, envio ou dados capturados.
+- Teste físico ainda necessário. Em caso de nova falha, abra Diagnóstico da última sessão e informe apenas tipo/código/status; não compartilhe relatório completo.
 
 ## v0.3.0: pareamento por QR local
 
@@ -33,10 +43,10 @@ python3 qa/check_static.py
 python3 -m unittest discover -s companion -v
 ```
 
-A build padrão é não assinada. Pacote `br.com.dotconnect`, versionCode 3, versão 0.3.0. Para atualização, use a chave original conforme build.sh; validação do certificado anterior é obrigatória. Não desinstale se falhar a assinatura. Não publique chave ou senha. A distribuição privada requer revisão e teste; nenhum acesso autônomo ou servidor público.
+A build padrão é não assinada. Pacote `br.com.dotconnect`, versionCode 4, versão 0.3.1. Para atualização, use a chave original conforme build.sh; validação do certificado anterior é obrigatória. Não desinstale se falhar a assinatura. Não publique chave ou senha. A distribuição privada requer revisão e teste; nenhum acesso autônomo ou servidor público.
 
 ## Estado da validação
 
-Build não assinado, manifesto, gate de sessão e de frames, parser de pareamento, gate de lifecycle scanner, seleção de rede, oito testes Python e QR real gerado pelo Python e decodificado pelo ZXing em JVM passaram. Teste físico de câmera, GUI Windows, atualização in-place e transmissão telefone→PC ainda pendentes. Não confunda teste do QR com teste em Infinix.
+Build não assinado, manifesto, gate de sessão e de frames, teste concorrente de leitura/release com transporte bloqueado, parser de pareamento, gate de lifecycle scanner, seleção de rede, oito testes Python e QR real gerado pelo Python e decodificado pelo ZXing em JVM passaram. Teste físico de câmera, GUI Windows, atualização in-place e transmissão telefone→PC ainda pendentes. Não confunda teste do QR com teste em Infinix.
 
 [Arquitetura inicial](docs/ARQUITETURA_FUTURA.md) · [Suporte assistido externo](docs/INTEGRACAO_ASSISTIDA.md) · [QA histórico v0.1](qa/RESULTS.md)
