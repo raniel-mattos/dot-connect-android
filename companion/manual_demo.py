@@ -18,13 +18,21 @@ PORT=43872
 LIMIT=120
 MAGIC=b"DCM1"
 
-def receive_exact(sock,count):
+def receive_exact(sock,count,deadline=None,clock=time.monotonic):
     data=bytearray()
     while len(data)<count:
+        if deadline is not None:
+            remaining=deadline-clock()
+            if remaining<=0:raise TimeoutError("Deadline expired")
+            sock.settimeout(min(4,remaining))
         chunk=sock.recv(count-len(data))
         if not chunk: raise OSError("Disconnected")
         data.extend(chunk)
+    if deadline is not None and clock()>=deadline:raise TimeoutError("Deadline expired")
     return bytes(data)
+
+def authorize_peer(presented,token,deadline,now):
+    return len(token)==32 and now<deadline and hmac.compare_digest(presented,MAGIC+token)
 
 def request_frame(sequence, operation):
     if not 1<=sequence<2147483647 or operation not in (0,1,2,3):
@@ -98,10 +106,17 @@ class ManualDemo:
                 if raw is None:return
                 self.attach(raw);listener.close();raw.settimeout(4)
                 peer=context.wrap_socket(raw,server_side=True,do_handshake_on_connect=False)
-                self.attach(peer);peer.settimeout(4);peer.do_handshake()
-                presented=receive_exact(peer,36)
-                if not hmac.compare_digest(presented,MAGIC+self.token):return
-                self.token=b"";peer.sendall(b"\x01")
+                self.attach(peer)
+                remaining=end-time.monotonic()
+                if remaining<=0:return
+                peer.settimeout(min(4,remaining));peer.do_handshake()
+                presented=receive_exact(peer,36,end)
+                if not authorize_peer(presented,self.token,end,time.monotonic()):return
+                self.token=b""
+                remaining=end-time.monotonic()
+                if remaining<=0:return
+                peer.settimeout(min(4,remaining));peer.sendall(b"\x01")
+                if time.monotonic()>=end:return
                 if self.stop_event.is_set():return
                 self.connected=True;self.status="Sessão manual fictícia ativa."
                 sequence=1;end=time.monotonic()+LIMIT
@@ -111,8 +126,11 @@ class ManualDemo:
                     except queue.Empty:op=0
                     if self.stop_event.wait(max(0,0.15-(time.monotonic()-last))):break
                     if self.stop_event.is_set() or time.monotonic()>=end:break
-                    peer.sendall(request_frame(sequence,op))
-                    if receive_exact(peer,5)!=request_frame(sequence,1):return
+                    operation_deadline=min(end,time.monotonic()+4)
+                    remaining=operation_deadline-time.monotonic()
+                    if remaining<=0:break
+                    peer.settimeout(remaining);peer.sendall(request_frame(sequence,op))
+                    if receive_exact(peer,5,operation_deadline)!=request_frame(sequence,1):return
                     last=time.monotonic();sequence+=1
         except (OSError,ValueError,subprocess.SubprocessError):
             pass
