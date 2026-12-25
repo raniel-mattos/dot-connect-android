@@ -6,10 +6,10 @@ Aplicativo independente para compartilhar a tela do próprio telefone com consen
 
 ## Novidades
 
-- Tela inicial simplificada, escura, com captura local e compartilhamento remoto separados. Atalhos ChatGPT, Gmail e Proton Mail tentam abrir diretamente o aplicativo instalado pelo identificador do pacote; se indisponível, o site oficial exige escolha explícita. Não inicia busca automaticamente.
-- Visualização contínua (aproximadamente 1 quadro/s, até 720 px) em um PC de confiança na mesma rede IPv4 privada, com conexão direta TLS 1.2/1.3 e certificado temporário conferido pelo telefone.
+- Tela inicial simplificada, escura, com captura local e compartilhamento remoto separados. Atalhos ChatGPT, Gmail e Proton Mail abrem o aplicativo instalado pelo identificador do pacote, se tiver origem declarada reconhecida (Google Play ou pré-instalado pelo sistema). Isso não autentica criptograficamente o editor. Se indisponível ou origem desconhecida, abrir site oficial exige escolha explícita. Todos os atalhos aguardam o encerramento verificável da captura antes de abrir. Não inicia busca automaticamente.
+- Visualização contínua (aproximadamente 1 quadro/s, até 720 px) em um PC de confiança por uma rota IPv4 privada acessível, com conexão direta TLS 1.2/1.3 e certificado temporário conferido pelo telefone.
 - Pareamento com código aleatório de 256 bits, uso único, janela de 2 minutos; nova autorização Android e pareamento para cada sessão.
-- Sem servidor público, encaminhamento de portas, relay, armazenamento de quadros, acesso desassistido, teclado remoto, AccessibilityService ou ADB. Não funciona em redes distintas por padrão.
+- Sem servidor público, encaminhamento de portas, relay, armazenamento de quadros, acesso desassistido, teclado remoto, AccessibilityService ou ADB. Não funciona em redes distintas sem rota privada autorizada. RFC1918, por si só, não comprova mesma LAN nem isolamento: não faça port forwarding.
 - Notificação persistente obrigatória com destino e botão Encerrar. Encerramento ao bloquear/desligar a tela, remover tarefa, revogar permissão, perder conexão/ACK ou passar 15 minutos.
 - Telas protegidas pelo sistema permanecem protegidas. Nunca exponha senhas, OTP, conteúdo financeiro ou pessoal de terceiros durante a sessão.
 
@@ -18,7 +18,7 @@ Aplicativo independente para compartilhar a tela do próprio telefone com consen
 Instale Python 3 com Tkinter e OpenSSL disponível no PATH, usando fontes oficiais. Não abra portas no roteador nem exponha a uma rede pública.
 
 1. Execute `python companion/viewer.py` no PC de confiança.
-2. Informe o IPv4 privado **desse PC** na mesma rede Wi-Fi do telefone e clique Aguardar pareamento. Se o firewall impedir, não desative o firewall: só autorize o programa na rede privada, se desejado.
+2. Informe o IPv4 privado **desse PC** que o telefone consegue alcançar pela rede IPv4 privada e clique Aguardar pareamento. Se o firewall impedir, não desative o firewall: só autorize o programa na rede privada, se desejado.
 3. No telefone, escolha Compartilhar com PC. Digite o IP, a impressão SHA-256 e o código apresentados diretamente no visualizador; nunca aceite dados de terceiros. Confirme o diálogo de segurança e o diálogo Android.
 4. Abra conteúdo público, não sensível, para ver a tela no PC. A tela de controle do Dot Connect é protegida e pode aparecer preta.
 5. Encerre no telefone, notificação ou PC. Qualquer reconexão exige novo código e consentimento. Não há acesso remoto autônomo.
@@ -39,6 +39,6 @@ python3 -m unittest discover -s companion -v
 ANDROID_HOME=/caminho/sdk bash qa/verify_apk.sh build/dot-connect.apk
 ```
 
-Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também os atalhos instalados e ausentes (sem busca automática), cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
+Validação realizada em desenvolvimento: build não assinado API 33; manifesto mostra versionCode 2 e pacote preservado; teste de concorrência do gate de sessão Java e seis testes Python (limites, token, EOF, endereços privados e protocolo TLS real com quadro sintético). Isso não substitui auditoria nem teste de instalação, GUI e conexão ponta a ponta em Infinix/XOS. Teste também os atalhos instalados e ausentes (sem busca automática), cancelamento, certificado/código incorretos, desconectar Wi-Fi, encerrar no PC/telefone, tela bloqueada, revogar notificação e proteção de conteúdo. A v0.1.0 permanece disponível até aprovação.
 
 [Arquitetura inicial](docs/ARQUITETURA_FUTURA.md) · [Suporte assistido externo](docs/INTEGRACAO_ASSISTIDA.md) · [QA histórico v0.1](qa/RESULTS.md)

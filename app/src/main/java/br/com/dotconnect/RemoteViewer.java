@@ -46,11 +46,10 @@ final class RemoteViewer {
             }
         };
         SSLContext ctx=SSLContext.getInstance("TLS");ctx.init(null,new TrustManager[]{trust},new SecureRandom());
-        Socket raw=new Socket();socket=raw;
-        if(closed){raw.close();throw new IOException("Closed");}
+        Socket raw=new Socket();publish(raw);
         raw.connect(new InetSocketAddress(ip,PORT),4000);raw.setSoTimeout(5000);
         SSLSocket tls=(SSLSocket)ctx.getSocketFactory().createSocket(raw,ip,PORT,true);
-        socket=tls;if(closed){tls.close();throw new IOException("Closed");}
+        publish(tls);
         java.util.ArrayList<String> protocols=new java.util.ArrayList<>();
         for(String p:tls.getSupportedProtocols())if(p.equals("TLSv1.2")||p.equals("TLSv1.3"))protocols.add(p);
         tls.setEnabledProtocols(protocols.toArray(new String[0]));tls.setSoTimeout(5000);tls.startHandshake();
@@ -69,5 +68,6 @@ final class RemoteViewer {
         if(in.readUnsignedByte()!=1)throw new IOException("Viewer disconnected");
         lastAck=SystemClock.elapsedRealtime();
     }
-    void close(){closed=true;Socket s=socket;if(s!=null)try{s.close();}catch(IOException ignored){}}
+    private synchronized void publish(Socket s)throws IOException{if(closed){s.close();throw new IOException("Closed");}socket=s;}
+    synchronized boolean close(){closed=true;Socket s=socket;if(s!=null)try{s.close();}catch(IOException ignored){return s.isClosed();}return true;}
 }

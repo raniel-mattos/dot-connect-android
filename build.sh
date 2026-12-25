@@ -4,6 +4,11 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:?Defina ANDROID_HOME}"
 BT="$SDK/build-tools/33.0.2"
 ANDROID_JAR="$SDK/platforms/android-33/android.jar"
+mkdir -p build
+# Output is invalidated before every build, including unsigned/failed builds. Never remove the signing key.
+rm -f build/dot-connect.apk build/dot-connect.apk.idsig build/candidate.apk build/candidate.apk.idsig
+trap 'rm -f build/candidate.apk build/candidate.apk.idsig' EXIT
+rm -rf build/compiled build/classes build/dex build/generated
 mkdir -p build/{compiled,classes,dex,generated}
 "$BT/aapt2" compile --dir app/src/main/res -o build/compiled/resources.zip
 "$BT/aapt2" link --manifest app/src/main/AndroidManifest.xml -I "$ANDROID_JAR" --java build/generated --auto-add-overlay -o build/base.apk build/compiled/resources.zip
@@ -32,6 +37,7 @@ if ! "$BT/apksigner" verify --verbose --print-certs build/candidate.apk | grep -
   echo "Certificado incompatível com v0.1.0; atualização não gerada."
   exit 1
 fi
+"$BT/zipalign" -c 4 build/candidate.apk
 mv build/candidate.apk build/dot-connect.apk
 "$BT/aapt" dump badging build/dot-connect.apk | head -n 20
 sha256sum build/dot-connect.apk

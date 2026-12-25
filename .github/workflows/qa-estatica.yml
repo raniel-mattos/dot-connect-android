@@ -19,3 +19,8 @@ jobs:
         run: python3 qa/check_static.py
       - name: Testar protocolo em sockets locais
         run: python3 -m unittest discover -s companion -v
+      - name: Testar transições e concorrência do gate Java
+        run: |
+          mkdir -p /tmp/dot-gate-test
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java qa/java/br/com/dotconnect/SessionGateTest.java
+          java -cp /tmp/dot-gate-test br.com.dotconnect.SessionGateTest

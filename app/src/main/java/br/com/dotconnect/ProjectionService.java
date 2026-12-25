@@ -23,6 +23,11 @@ public final class ProjectionService extends Service {
     private static final long MAX_SESSION_MS=15*60*1000L, FRAME_INTERVAL_MS=1000L;
     private static final Object LOCK=new Object();
     private static volatile boolean running=false;
+    private static final SessionGate GATE=new SessionGate();
+    static SessionGate.State state(){return GATE.state();}
+    static boolean prepareStart(){return GATE.begin();}
+    static void cancelBeforeDispatch(){GATE.cancelledBeforeDispatch();}
+    static boolean requestStop(){return GATE.stop();}
     private static Bitmap latest;
     private MediaProjection projection; private VirtualDisplay display; private ImageReader reader;
     private Handler main; private HandlerThread worker; private boolean receiverRegistered; private volatile boolean finishing;
@@ -34,7 +39,7 @@ public final class ProjectionService extends Service {
     private final Runnable monitor=new Runnable(){public void run(){if(!running)return;NotificationManager nm=getSystemService(NotificationManager.class);KeyguardManager km=getSystemService(KeyguardManager.class);if(!notificationsEnabled(nm)||km.isDeviceLocked()||(viewer!=null&&viewer.expired())){endSession();return;}main.postDelayed(this,2000);}};
     private final BroadcastReceiver screenOff=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))endSession();}};
     private final MediaProjection.Callback callback=new MediaProjection.Callback(){@Override public void onStop(){endSession();}};
-    static boolean isRunning(){return running;}
+    static boolean isRunning(){return state()!=SessionGate.State.IDLE;}
     static Bitmap copyPreview(){synchronized(LOCK){return latest==null||latest.isRecycled()?null:latest.copy(Bitmap.Config.ARGB_8888,false);}}
     static void createChannel(Context context){NotificationManager n=context.getSystemService(NotificationManager.class);if(n.getNotificationChannel(CHANNEL)==null){NotificationChannel c=new NotificationChannel(CHANNEL,"Sessão de tela ativa",NotificationManager.IMPORTANCE_LOW);c.setDescription("Indicador persistente e botão de encerramento do compartilhamento.");c.setShowBadge(false);n.createNotificationChannel(c);}}
     static boolean notificationsEnabled(NotificationManager n){NotificationChannel c=n.getNotificationChannel(CHANNEL);return n.areNotificationsEnabled()&&c!=null&&c.getImportance()!=NotificationManager.IMPORTANCE_NONE;}
@@ -42,10 +47,12 @@ public final class ProjectionService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(intent==null||ACTION_STOP.equals(intent.getAction())){endSession();return START_NOT_STICKY;}
         if(!ACTION_START.equals(intent.getAction())||running||finishing){return START_NOT_STICKY;}
+        if(state()!=SessionGate.State.STARTING){endSession();return START_NOT_STICKY;}
         Intent data=intent.getParcelableExtra(EXTRA_DATA);int result=intent.getIntExtra(EXTRA_CODE,Activity.RESULT_CANCELED);
         if(result!=Activity.RESULT_OK||data==null||!notificationsEnabled(getSystemService(NotificationManager.class))||getSystemService(KeyguardManager.class).isDeviceLocked()){endSession();return START_NOT_STICKY;}
         try{
             String ip=intent.getStringExtra(EXTRA_IP);
+            remoteConnected=false;
             if(ip!=null){viewer=new RemoteViewer(ip,intent.getStringExtra(EXTRA_PIN),intent.getStringExtra(EXTRA_TOKEN));remoteRequested=true;}
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);else startForeground(NOTIFICATION_ID,notification());
             MediaProjectionManager pm=getSystemService(MediaProjectionManager.class);projection=pm.getMediaProjection(result,data);if(projection==null){endSession();return START_NOT_STICKY;}
@@ -53,11 +60,12 @@ public final class ProjectionService extends Service {
             DisplayMetrics m=getResources().getDisplayMetrics();int w=Math.max(1,m.widthPixels),h=Math.max(1,m.heightPixels);float ratio=Math.min(1f,720f/Math.max(w,h));w=Math.max(2,Math.round(w*ratio));h=Math.max(2,Math.round(h*ratio));
             worker=new HandlerThread("local-preview");worker.start();Handler handler=new Handler(worker.getLooper());
             running=true;
-            if(viewer!=null){final RemoteViewer connection=viewer;handler.post(new Runnable(){public void run(){try{connection.connect();if(running&&!finishing)remoteConnected=true;}catch(Exception e){main.post(new Runnable(){public void run(){endSession();}});}}});}
+            if(viewer!=null){final RemoteViewer connection=viewer;handler.post(new Runnable(){public void run(){try{connection.connect();main.post(new Runnable(){public void run(){if(running&&!finishing&&state()==SessionGate.State.ACTIVE)remoteConnected=true;}});}catch(Exception e){main.post(new Runnable(){public void run(){endSession();}});}}});}
             reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener(){public void onImageAvailable(ImageReader source){onFrame(source);}},handler);
             display=projection.createVirtualDisplay("Dot Connect local",w,h,m.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,main);
             if(display==null){endSession();return START_NOT_STICKY;}
             IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,filter);receiverRegistered=true;
+            if(!GATE.activate()){endSession();return START_NOT_STICKY;}
             main.postDelayed(expiry,MAX_SESSION_MS);main.postDelayed(monitor,2000);
         }catch(RuntimeException ex){endSession();}
         return START_NOT_STICKY;
@@ -75,16 +83,22 @@ public final class ProjectionService extends Service {
             RemoteViewer connection=viewer;if(connection!=null&&remoteConnected&&running){Bitmap frame=copyPreview();if(frame!=null){try{connection.send(frame);}catch(Exception e){main.post(new Runnable(){public void run(){endSession();}});}finally{frame.recycle();}}}
         }catch(RuntimeException ignored){/* An invalid or damaged frame is never persisted or transmitted. */}
     }
-    private void endSession(){if(finishing)return;finishing=true;cleanup();stopSelf();}
-    private void cleanup(){
-        running=false;remoteConnected=false;remoteRequested=false;RemoteViewer c=viewer;viewer=null;if(c!=null)c.close();if(main!=null){main.removeCallbacks(expiry);main.removeCallbacks(monitor);}
-        if(receiverRegistered){try{unregisterReceiver(screenOff);}catch(IllegalArgumentException ignored){}receiverRegistered=false;}
-        if(display!=null){display.release();display=null;}if(reader!=null){reader.setOnImageAvailableListener(null,null);reader.close();reader=null;}if(worker!=null){worker.quitSafely();worker=null;}
-        if(projection!=null){projection.unregisterCallback(callback);projection.stop();projection=null;}
+    private void endSession(){if(finishing)return;finishing=true;GATE.stop();cleanup();stopSelf();}
+    private boolean cleanup(){
+        running=false;remoteConnected=false;remoteRequested=false;
+        boolean complete=true;
+        RemoteViewer c=viewer;if(c!=null){if(c.close())viewer=null;else complete=false;}
+        if(main!=null){main.removeCallbacks(expiry);main.removeCallbacks(monitor);}
+        if(receiverRegistered){try{unregisterReceiver(screenOff);receiverRegistered=false;}catch(IllegalArgumentException ignored){receiverRegistered=false;}}
+        if(display!=null){try{display.release();display=null;}catch(RuntimeException e){complete=false;}}
+        if(reader!=null){try{reader.setOnImageAvailableListener(null,null);reader.close();reader=null;}catch(RuntimeException e){complete=false;}}
+        if(worker!=null){worker.quitSafely();worker=null;}
+        if(projection!=null){try{projection.unregisterCallback(callback);projection.stop();projection=null;}catch(RuntimeException e){complete=false;}}
         synchronized(LOCK){if(latest!=null){latest.recycle();latest=null;}}
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        if(complete)stopForeground(STOP_FOREGROUND_REMOVE);
+        return complete;
     }
-    @Override public void onDestroy(){cleanup();super.onDestroy();}
+    @Override public void onDestroy(){finishing=true;GATE.stop();boolean complete=cleanup();super.onDestroy();GATE.completed(complete);}
     @Override public void onTaskRemoved(Intent root){endSession();super.onTaskRemoved(root);}
     @Override public IBinder onBind(Intent i){return null;}
 }
