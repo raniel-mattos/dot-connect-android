@@ -5,19 +5,19 @@ from viewer import private_ip, pairing_payload, qr_matrix, Session
 from h264_decoder import (_load_av,pair, receive_record, HEADER, MAGIC, MAX_FRAME, MAX_CONFIG,
                           CONFIG,KEY,DELTA,HEARTBEAT,Decoder,split_nals,sps_dimensions)
 
-def fixture():
+def fixture(width=320,height=720,start_pts=0):
     av=_load_av()
     enc=av.CodecContext.create("libx264","w")
-    enc.width=320;enc.height=720;enc.pix_fmt="yuv420p"
+    enc.width=width;enc.height=height;enc.pix_fmt="yuv420p"
     enc.time_base=Fraction(1,20);enc.framerate=Fraction(20,1)
     enc.options={"preset":"ultrafast","tune":"zerolatency","profile":"baseline","x264-params":"keyint=2:min-keyint=2:scenecut=0:repeat-headers=1"}
     enc.open()
     records=[]
     for i in range(5):
-        f=av.VideoFrame(320,720,"yuv420p");f.pts=i
+        f=av.VideoFrame(width,height,"yuv420p");f.pts=i
         for j,plane in enumerate(f.planes):plane.update(bytes([32+i*12 if j==0 else 128])*plane.buffer_size)
         for packet in enc.encode(f):
-            data=bytes(packet);pts=i*50000
+            data=bytes(packet);pts=start_pts+i*50000
             if packet.is_keyframe:
                 config=b"".join(b"\x00\x00\x00\x01"+n for n in split_nals(data) if n[0]&31 in (7,8))
                 records.append((CONFIG,0,config));records.append((KEY,pts,data))
@@ -68,7 +68,7 @@ class ProtocolTest(unittest.TestCase):
     def test_stop_queue(self):
         sess=Session("192.168.1.2")
         self.assertTrue(sess.publish(b"one"));self.assertTrue(sess.publish(b"two"))
-        self.assertEqual(sess.frames.get_nowait(),b"two")
+        self.assertEqual(sess.frames.get_nowait(),(0,b"two"))
         sess.publish(b"one");sess.stop()
         self.assertTrue(sess.frames.empty())
         self.assertFalse(sess.publish(b"after stop"))
@@ -91,6 +91,27 @@ class ProtocolTest(unittest.TestCase):
         d.process(*self.records[config])
         with self.assertRaises(ValueError):d.process(*self.records[2])
         self.assertIsNotNone(d.process(*self.records[config+1]))
+
+    def test_real_portrait_landscape_reconfigure(self):
+        d=Decoder()
+        sess=Session("192.168.1.2")
+        sizes=[]
+        for expected,records in ((b"P6\n320 720\n255\n",self.records),
+                                 (b"P6\n720 320\n255\n",fixture(720,320,250000))):
+            for kind,pts,payload in records:
+                changed=kind==CONFIG and d.config!=payload
+                image=d.process(kind,pts,payload)
+                if changed:
+                    self.assertTrue(sess.invalidate_frame())
+                    self.assertTrue(sess.frames.empty())
+                if image:
+                    self.assertTrue(image.startswith(expected))
+                    self.assertTrue(sess.publish(image))
+                    sizes.append(expected)
+        self.assertEqual(len(sizes),10)
+        self.assertEqual(sess.epoch,2)
+        self.assertEqual(sess.frames.get_nowait()[0],2)
+        self.assertEqual(d.last_pts,450000)
 
     def test_nal_pts_and_config_validation(self):
         d=Decoder()

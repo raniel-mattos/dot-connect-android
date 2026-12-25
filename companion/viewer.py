@@ -17,7 +17,8 @@ import threading
 import time
 from pathlib import Path
 
-from h264_decoder import Decoder, pair, receive_record, _load_av
+from h264_decoder import Decoder, pair, receive_record, _load_av, CONFIG
+from display_fit import scale_ppm
 
 PORT = 43871
 MAX_FRAME = 1024 * 1024
@@ -69,6 +70,7 @@ class Session:
         self.pair_deadline = 0.0
         self.stop_event = threading.Event()
         self.frames = queue.Queue(maxsize=1)
+        self.epoch = 0
         self.events = queue.Queue()
         self.listener = None
         self.client = None
@@ -98,11 +100,19 @@ class Session:
             try: self.frames.get_nowait()
             except queue.Empty: return
 
+    def invalidate_frame(self):
+        """Atomically discard prior dimensions; UI observes epoch without queued events."""
+        with self.lock:
+            if self.stop_event.is_set():return False
+            self.epoch+=1
+            self.clear()
+            return True
+
     def publish(self,data):
         with self.lock:
             if self.stop_event.is_set():return False
             self.clear()
-            try:self.frames.put_nowait(data)
+            try:self.frames.put_nowait((self.epoch,data))
             except queue.Full:return False
             return True
 
@@ -154,7 +164,9 @@ class Session:
                             while not self.stop_event.is_set():
                                 kind,pts,payload=receive_record(tls,min(deadline,time.monotonic()+5))
                                 if self.stop_event.is_set():break
+                                changed = kind==CONFIG and decoder.config!=payload
                                 data=decoder.process(kind,pts,payload)
+                                if changed and not self.invalidate_frame():break
                                 # Synchronous decoder/ACK backpressure; display is latest frame only.
                                 if self.stop_event.is_set() or time.monotonic()>=deadline:break
                                 if data is not None and not self.publish(data):break
@@ -174,37 +186,111 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador H.264 0.4")
+        self.root.title("Dot Connect — visualizador H.264 0.4.1")
         self.root.configure(bg="#121212")
+        self.root.geometry("720x820")
+        self.root.minsize(290, 240)
         self.session = None
         self.photo = None
+        self.source_frame = None
+        self.source_epoch = None
+        self.resize_pending = False
+        self.active_view = False
+        self.fullscreen = False
         self.networks=[]
         self.choices={}
         self.discovery_queue=queue.Queue()
         self.discovering=False
         self.auto_value=""
         self.pending_network=None
-        self.ip=ttk.Combobox(root,values=[],width=46)
+        # Permanent compact controls above the canvas, including during fullscreen.
+        self.toolbar=tk.Frame(root,bg="#121212")
+        self.toolbar.pack(side="top",fill="x")
+        self.stop_button=tk.Button(self.toolbar,text="Encerrar",command=self.stop)
+        self.stop_button.pack(side="right",padx=3,pady=2)
+        self.full_button=tk.Button(self.toolbar,text="Tela cheia",command=self.toggle_fullscreen)
+        self.full_button.pack(side="right",padx=3,pady=2)
+        self.status=tk.Label(self.toolbar,text="Detectando rede local…",bg="#121212",fg="#e6e6e6",anchor="w")
+        self.status.pack(side="left",fill="x",expand=True,padx=4)
+        self.setup=tk.Frame(root,bg="#121212")
+        self.setup.pack(fill="both",expand=True)
+        self.ip=ttk.Combobox(self.setup,values=[],width=46)
         self.ip.pack(padx=12,pady=8)
-        self.network_button=tk.Button(root,text="Atualizar rede",command=self.refresh_networks)
+        self.network_button=tk.Button(self.setup,text="Atualizar rede",command=self.refresh_networks)
         self.network_button.pack(pady=2)
-        self.status=tk.Label(root,text="Detectando rede local…",bg="#121212",fg="#e6e6e6")
-        self.status.pack()
-        self.qr_canvas=tk.Canvas(root,width=450,height=450,bg="#121212",highlightthickness=0)
-        self.manual_button=tk.Button(root,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
+        self.qr_canvas=tk.Canvas(self.setup,width=450,height=450,bg="#121212",highlightthickness=0)
+        self.manual_button=tk.Button(self.setup,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
         self.manual_button.pack(pady=5)
-        self.pair_info=tk.Text(root,height=5,width=76,bg="#202020",fg="#ffffff",state="disabled")
-        self.start_button=tk.Button(root,text="Gerar QR (5 min)",command=self.start)
+        self.pair_info=tk.Text(self.setup,height=5,width=76,bg="#202020",fg="#ffffff",state="disabled")
+        self.start_button=tk.Button(self.setup,text="Gerar QR (5 min)",command=self.start)
         self.start_button.pack()
-        tk.Button(root,text="Encerrar",command=self.stop).pack()
-        self.image=tk.Label(root,bg="#121212")
-        self.image.pack(padx=12,pady=8)
+        self.image=tk.Canvas(root,bg="#121212",highlightthickness=0,borderwidth=0)
+        self.image_item=self.image.create_image(0,0,anchor="center")
+        self.image.bind("<Configure>",self.resized)
+        self.root.bind("<F11>",lambda _event:self.toggle_fullscreen())
+        self.root.bind("<Escape>",lambda _event:self.exit_fullscreen())
         self.manual_visible=False
         self.qr_ready=False
         self.last_error=None
         self.root.protocol("WM_DELETE_WINDOW",self.close)
         self.root.after(30,self.refresh)
         self.refresh_networks()
+
+    def resized(self,event):
+        if self.active_view:
+            self.image.coords(self.image_item,event.width//2,event.height//2)
+            self.resize_pending=True
+
+    def show_video(self):
+        if self.active_view:return
+        self.clear_pairing()
+        self.setup.pack_forget()
+        self.image.pack(fill="both",expand=True)
+        self.active_view=True
+        self.resize_pending=True
+
+    def show_setup(self):
+        if not self.active_view:return
+        self.image.pack_forget()
+        self.setup.pack(fill="both",expand=True)
+        self.active_view=False
+
+    def toggle_fullscreen(self):
+        desired=not self.fullscreen
+        try:
+            self.root.attributes("-fullscreen",desired)
+        except tk.TclError:return
+        self.fullscreen=desired
+        self.full_button.config(text="Sair da tela cheia" if desired else "Tela cheia")
+
+    def exit_fullscreen(self):
+        if self.fullscreen:self.toggle_fullscreen()
+
+    def current_frame(self,s):
+        return (self.session is s and not s.stop_event.is_set() and
+                self.source_epoch == s.epoch)
+
+    def draw_frame(self,s):
+        if self.source_frame is None or not self.active_view:return
+        with s.lock:
+            if not self.current_frame(s):
+                self.clear_video();return
+        width,height=self.image.winfo_width(),self.image.winfo_height()
+        if width<2 or height<2:return
+        scaled=scale_ppm(self.source_frame,width,height)
+        if scaled is None:return
+        with s.lock:
+            if not self.current_frame(s):
+                self.clear_video();return
+        photo=tk.PhotoImage(data=scaled,format="PPM")
+        # Do not install stale images after CONFIG advances the epoch.
+        with s.lock:
+            if not self.current_frame(s):
+                self.clear_video();return
+            self.image.coords(self.image_item,width//2,height//2)
+            self.image.itemconfigure(self.image_item,image=photo)
+            self.photo=photo
+            self.resize_pending=False
 
     def refresh_networks(self):
         if self.discovering or self.session is not None:return
@@ -296,8 +382,14 @@ class Viewer:
 
     def clear(self):
         self.clear_pairing()
-        self.image.config(image="")
+        self.clear_video()
+
+    def clear_video(self):
+        self.image.itemconfigure(self.image_item,image="")
         self.photo=None
+        self.source_frame=None
+        self.source_epoch=None
+        self.resize_pending=False
 
     def stop(self):
         if self.session:
@@ -326,12 +418,14 @@ class Viewer:
                         self.status.config(text="QR indisponível; use dados manuais.")
                         # Manual disclosure requires the owner to press the button.
                 elif event=="connected" and not s.stop_event.is_set():
-                    self.clear_pairing()
-                    self.status.config(text="● Conectado • aguardando vídeo")
+                    self.show_video()
+                    self.status.config(text="● Conectado")
                 elif event=="error":
                     self.last_error=detail;self.status.config(text="Falha de conexão: "+detail)
                 elif event=="ended":
                     self.clear()
+                    self.show_setup()
+                    self.exit_fullscreen()
                     terminal_text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR."
                     self.status.config(text=terminal_text)
                     self.session=None
@@ -349,17 +443,20 @@ class Viewer:
                     self.status.config(text=f"{'Escaneie no telefone' if self.qr_ready else 'QR indisponível; dados manuais'} • {remaining//60:02d}:{remaining%60:02d}")
                     if remaining<=0:self.stop()
                 elif not s.token and (self.manual_visible or self.qr_ready):self.clear_pairing()
-                try:
-                    data=s.frames.get_nowait()
-                    photo=tk.PhotoImage(data=data,format="PPM")
-                    if s.stop_event.is_set():self.clear()
-                    else:
-                        self.photo=photo
-                        self.image.config(image=self.photo)
-                        self.status.config(text="● Vídeo ativo • sem gravação")
-                except queue.Empty: pass
-                except tk.TclError:
-                    self.stop()
+                with s.lock:
+                    if self.source_frame is not None and not self.current_frame(s):
+                        self.clear_video()
+                        self.status.config(text="● Reconfigurando")
+                    try:
+                        self.source_epoch,self.source_frame=s.frames.get_nowait()
+                        self.resize_pending=True
+                        self.status.config(text="● Vídeo ativo")
+                    except queue.Empty: pass
+                if self.resize_pending and self.source_frame is not None:
+                    try:self.draw_frame(s)
+                    except Exception:
+                        self.last_error="Falha na visualização"
+                        self.stop()
         self.root.after(30,self.refresh)
 
 if __name__ == "__main__":
@@ -369,6 +466,10 @@ if __name__ == "__main__":
     style=ttk.Style(window)
     style.theme_use("clam")
     style.configure("TCombobox",fieldbackground="#202020",background="#282828",foreground="#e6e6e6")
+    window.option_add("*Button.background","#262626")
+    window.option_add("*Button.foreground","#e6e6e6")
+    window.option_add("*Button.activeBackground","#3a3a3a")
+    window.option_add("*Button.activeForeground","#ffffff")
     window.option_add("*TCombobox*Listbox.background","#202020")
     window.option_add("*TCombobox*Listbox.foreground","#e6e6e6")
     Viewer(window)

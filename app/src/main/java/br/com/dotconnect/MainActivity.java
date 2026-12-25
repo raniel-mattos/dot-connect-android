@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24),dp(24),dp(24),dp(28));
         scroll.addView(content); setContentView(scroll);
-        addText(content,"Dot Connect",32,FG); addText(content,"v0.4.0 • Vídeo H.264",14,MUTED);
+        addText(content,"Dot Connect",32,FG); addText(content,"v0.4.1 • Vídeo H.264",14,MUTED);
         addText(content,"Sessão de vídeo",22,GREEN);
         status=addText(content,"Nenhuma sessão ativa.",17,FG);
         addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. Limite: 15 min.",15,MUTED);
@@ -49,8 +49,6 @@ public final class MainActivity extends Activity {
         stop=button(content,"Encerrar sessão",new View.OnClickListener(){public void onClick(View v){stopCapture(); updateStatus();}});
         addText(content,"Vídeo H.264 vai diretamente ao visualizador v0.4; não há prévia local.",13,MUTED);
         addText(content,"Suporte externo",19,GREEN);
-        button(content,"QuickSupport",new View.OnClickListener(){public void onClick(View v){confirmProvider("TeamViewer QuickSupport","com.teamviewer.quicksupport.market","com.android.vending","https://play.google.com/store/apps/details?id=com.teamviewer.quicksupport.market");}});
-        button(content,"RustDesk",new View.OnClickListener(){public void onClick(View v){confirmProvider("RustDesk","com.carriez.flutter_hbb","org.fdroid.fdroid","https://rustdesk.com/docs/en/client/android/");}});
         button(content,"ChatGPT",new View.OnClickListener(){public void onClick(View v){openOfficialApp("ChatGPT","com.openai.chatgpt","https://chatgpt.com/");}});
         button(content,"Gmail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Gmail","com.google.android.gm","https://mail.google.com/");}});
         button(content,"Proton Mail",new View.OnClickListener(){public void onClick(View v){openOfficialApp("Proton Mail","ch.protonmail.android","https://mail.proton.me/");}});
@@ -122,12 +120,6 @@ public final class MainActivity extends Activity {
         status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?(ProjectionService.lastStopReason().startsWith("Encerramento")?ProjectionService.lastStopReason():"Encerrando sessão…"):active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
         remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(ProjectionService.canStop()&&!transitionPending);
     }
-    private void confirmProvider(final String label,final String packageId,final String expectedInstaller,final String officialUrl){
-        if(!canOpenShortcut())return;
-        new android.app.AlertDialog.Builder(this).setTitle("Abrir "+label+"?")
-            .setMessage("A conexão será realizada no aplicativo externo, não pelo Dot Connect. Confirme cada sessão no telefone e não compartilhe senhas, códigos, telas financeiras ou transferências de arquivos. Encerre a sessão dentro do provedor. Não ative acesso desassistido.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Abrir",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){openProvider(packageId,expectedInstaller,officialUrl);}}).show();
-    }
     private boolean canOpenShortcut(){
         SessionGate.State state=ProjectionService.state();
         if(consentPending||scannerPending||transitionPending||state==SessionGate.State.STARTING||state==SessionGate.State.STOPPING){toast("Aguarde o encerramento ou início da sessão.");return false;}
@@ -156,9 +148,6 @@ public final class MainActivity extends Activity {
         String installer=Build.VERSION.SDK_INT>=30?pm.getInstallSourceInfo(packageId).getInstallingPackageName():pm.getInstallerPackageName(packageId);
         int flags=pm.getApplicationInfo(packageId,0).flags;
         return expectedInstaller.equals(installer)||(allowPreinstalled&&(flags&(android.content.pm.ApplicationInfo.FLAG_SYSTEM|android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))!=0);
-    }
-    private void openProvider(final String packageId,final String expectedInstaller,final String officialUrl){
-        afterCaptureStopped(new Runnable(){public void run(){launchKnownApp("Suporte remoto",packageId,expectedInstaller,false,officialUrl);}});
     }
     private void openOfficialApp(final String label,final String packageId,final String officialUrl){
         afterCaptureStopped(new Runnable(){public void run(){launchKnownApp(label,packageId,"com.android.vending",true,officialUrl);}});
