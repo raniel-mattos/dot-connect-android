@@ -44,6 +44,7 @@ public final class ManualDemoActivity extends Activity {
         ip=field("IPv4 privado do PC");pin=field("SHA-256 do certificado");token=field("Token único da demonstração");
         token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         start=button(form,"Autorizar demonstração por 2 minutos",v->start());
+        start.setFilterTouchesWhenObscured(true);
         Button stop=button(root,"Encerrar imediatamente",v->stop("Encerrado localmente."));
         counter=new TextView(this);root.addView(counter);
         plus=button(root,"Somar (fictício)",v->{value++;refresh();});
@@ -69,7 +70,8 @@ public final class ManualDemoActivity extends Activity {
         final PairingCode pair;
         try{pair=PairingCode.manual(ip.getText().toString().trim(),pin.getText().toString().trim(),token.getText().toString().trim());}
         catch(IllegalArgumentException ex){status.setText("Pareamento inválido.");return;}
-        ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
+        InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+        if(keyboard!=null)keyboard.hideSoftInputFromWindow(root.getWindowToken(),0);
         token.setText("");pin.setText("");ip.setText("");form.setVisibility(View.GONE);root.requestFocus();
         final ManualDemoGate local=new ManualDemoGate(SystemClock.elapsedRealtime());
         final ManualDemoWire connection=new ManualDemoWire(pair);
