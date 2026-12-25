@@ -12,7 +12,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import tkinter as tk
 from pathlib import Path
 
 PORT = 43871
@@ -234,6 +233,7 @@ class Viewer:
         self.root.after(100,self.refresh)
 
 if __name__ == "__main__":
+    import tkinter as tk
     window=tk.Tk()
     Viewer(window)
     window.mainloop()

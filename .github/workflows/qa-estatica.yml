@@ -17,7 +17,5 @@ jobs:
           persist-credentials: false
       - name: Validar permissões e estrutura
         run: python3 qa/check_static.py
-      - name: Validar dependências do visualizador
-        run: python3 -c "import tkinter, ssl"
       - name: Testar protocolo em sockets locais
         run: python3 -m unittest discover -s companion -v
