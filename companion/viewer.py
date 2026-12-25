@@ -258,6 +258,9 @@ class Viewer:
         self.control_fps.set("20")
         self.control_fps.pack(pady=4)
         tk.Label(self.control_panel,text="Resolução máxima / quadros por segundo",bg="#121212",fg="#e6e6e6").pack()
+        self.control_keyboard=tk.BooleanVar(value=False)
+        self.control_keyboard_box=tk.Checkbutton(self.control_panel,text="Usar teclado do PC (opcional)",variable=self.control_keyboard,bg="#121212",fg="#e6e6e6",selectcolor="#202020",activebackground="#121212",activeforeground="#e6e6e6")
+        self.control_keyboard_box.pack(pady=6)
         self.control_launch=tk.Button(self.control_panel,text="Abrir controle",command=self.launch_control,state="disabled")
         self.control_launch.pack(pady=8)
         self.image=tk.Canvas(root,bg="#121212",highlightthickness=0,borderwidth=0)
@@ -407,6 +410,8 @@ class Viewer:
         self.control_panel.pack(fill="both",expand=True)
         self.control_device.config(values=[],state="disabled")
         self.control_device.set("")
+        self.control_keyboard.set(False)
+        self.control_keyboard_box.config(state="normal")
         self.control_launch.config(state="disabled")
         self.status.config(text="Controle local • consultando aparelhos")
 
@@ -415,21 +420,23 @@ class Viewer:
         index=self.control_device.current()
         if not 0<=index<len(self.control.devices):return
         device=self.control.devices[index]
-        try:size=int(self.control_resolution.get());fps=int(self.control_fps.get())
+        try:size=int(self.control_resolution.get());fps=int(self.control_fps.get());keyboard=bool(self.control_keyboard.get())
         except ValueError:return
         from tkinter import messagebox
         confirmed=messagebox.askyesno("Autorizar controle local",
-            f"Aparelho escolhido: {device.label}.\n\nO scrcpy abre uma janela separada com controle de ponteiro em todo o aparelho escolhido; teclado, áudio e gamepad ficam desativados. "
+            f"Aparelho escolhido: {device.label}.\n\nO scrcpy abre uma janela separada com controle de ponteiro em todo o aparelho escolhido. "
+            f"Teclado do PC: {'ativado para entrada manual' if keyboard else 'desativado'}. Áudio e gamepad ficam desativados. "
             "A confiança ADB permanece mesmo após encerrar. A sincronização automática "
             "da área de transferência está desativada, mas atalhos manuais e arrastar arquivos "
             "ainda podem transferir dados: não use esses recursos.\n\n"
             "Autorize apenas seu próprio aparelho, sem acessar senhas ou códigos durante a sessão. "
             "Deseja abrir o controle agora?",parent=self.root,default="no")
         if not confirmed or self.closing or self.session is not None:return
-        if self.control.start(device,size,fps,confirmed):
+        if self.control.start(device,size,fps,confirmed,keyboard):
             self.control_device.config(state="disabled")
             self.control_resolution.config(state="disabled")
             self.control_fps.config(state="disabled")
+            self.control_keyboard_box.config(state="disabled")
             self.control_launch.config(state="disabled")
             self.status.config(text="Controle local • iniciando")
 
@@ -462,6 +469,8 @@ class Viewer:
                 self.control_device.set("")
                 self.control_resolution.config(state="readonly")
                 self.control_fps.config(state="readonly")
+                self.control_keyboard.set(False)
+                self.control_keyboard_box.config(state="normal")
                 self.control_launch.config(state="disabled")
                 self.setup.pack(fill="both",expand=True)
                 self.reset_duration_choice()

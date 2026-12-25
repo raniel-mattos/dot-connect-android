@@ -7,9 +7,11 @@ import ipaddress
 import os
 import re
 import stat
+import socket
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 
 VERSION="5.2"
@@ -124,24 +126,59 @@ def local_env(engine):
     env["PATH"]=os.pathsep.join((str(engine),str(windows/"System32"),str(windows)))
     env["ADB"]=str(engine/"adb.exe")
     env["ADB_SERVER_SOCKET"]="tcp:127.0.0.1:5037"
+    env["ADB_MDNS_AUTO_CONNECT"]="0"
     env["SCRCPY_SERVER_PATH"]=str(engine/"scrcpy-server")
     return env
 
-def control_args(engine,device,size,fps,confirmed):
+def control_args(engine,device,size,fps,confirmed,keyboard=False):
     if confirmed is not True or not recognized(device):raise ControlError("Selecione e autorize o dispositivo local explicitamente.")
-    if type(size) is not int or size not in QUALITY or type(fps) is not int or fps not in FPS:
-        raise ControlError("Qualidade ou taxa de quadros inválida.")
-    # Only pointer control, no arbitrary arguments or programmatic input. Official scrcpy UI retains its own shortcuts.
+    if type(size) is not int or size not in QUALITY or type(fps) is not int or fps not in FPS or type(keyboard) is not bool:
+        raise ControlError("Qualidade, taxa de quadros ou entrada inválida.")
+    # Manual pointer and optional explicitly selected keyboard; no arbitrary input API. Official window retains its own shortcuts.
     return [str(engine/"scrcpy.exe"),"--serial="+device.serial,"--window-title="+WINDOW_TITLE,
             "--video-codec=h264","--max-size="+str(size),"--max-fps="+str(fps),"--video-bit-rate="+QUALITY[size],
-            "--no-audio","--no-clipboard-autosync","--keyboard=disabled","--mouse=sdk","--gamepad=disabled","--no-power-on"]
+            "--no-audio","--no-clipboard-autosync","--keyboard="+("sdk" if keyboard else "disabled"),"--mouse=sdk","--gamepad=disabled","--no-power-on"]
+
+
+def _recv_exact(sock,count,deadline):
+    data=bytearray()
+    while len(data)<count:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise ControlError("Consulta ADB local expirou.")
+        sock.settimeout(remaining)
+        chunk=sock.recv(count-len(data))
+        if not chunk:raise ControlError("Resposta incompleta do ADB local.")
+        data.extend(chunk)
+    return bytes(data)
+
+def adb_host_query(kind):
+    """Only two fixed read-only ADB host services on an already-running loopback daemon.
+    Never execute the adb CLI query that could start/restart the server.
+    https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/dev/services.md
+    """
+    if kind=="version":request=b"host:version"
+    elif kind=="devices":request=b"host:devices-l"
+    else:raise ControlError("Consulta ADB não autorizada.")
+    try:
+        with socket.create_connection(("127.0.0.1",5037),timeout=1.5) as sock:
+            deadline=time.monotonic()+2.0
+            sock.settimeout(1.5)
+            sock.sendall(f"{len(request):04x}".encode("ascii")+request)
+            if _recv_exact(sock,4,deadline)!=b"OKAY":raise ControlError("Servidor ADB local recusou a consulta.")
+            raw_length=_recv_exact(sock,4,deadline)
+            if not re.fullmatch(rb"[0-9a-fA-F]{4}",raw_length):raise ControlError("Resposta ADB inválida.")
+            length=int(raw_length,16)
+            if (kind=="version" and length!=4) or length>65535:raise ControlError("Resposta ADB inválida.")
+            return _recv_exact(sock,length,deadline)
+    except ControlError:raise
+    except OSError:raise ControlError("Servidor ADB local não está ativo ou não respondeu. Abra o pareamento manualmente; o Dot Connect não iniciará o servidor.") from None
 
 class LocalControl:
     """Explicit local launcher; no operation in __init__. One owned process and no reconnect."""
-    def __init__(self,home=None,*,run=None,popen=None,verify=None,platform=None):
+    def __init__(self,home=None,*,run=None,popen=None,verify=None,platform=None,host_query=None):
         self._home=Path(home) if home is not None else Path.home()
         self._run=run or subprocess.run;self._popen=popen or subprocess.Popen
-        self._verify=verify or verify_install;self._platform=platform or sys.platform
+        self._verify=verify or verify_install;self._platform=platform or sys.platform;self._host_query=host_query or adb_host_query
         self._lock=threading.RLock();self._cancel=threading.Event()
         self._starting=False;self._process=None
 
@@ -166,17 +203,25 @@ class LocalControl:
         for option in ("--serial","--window-title","--video-codec","--max-size","--max-fps","--video-bit-rate","--no-audio","--no-clipboard-autosync","--keyboard","--mouse","--gamepad","--no-power-on"):
             if option not in helptext:raise ControlError("O motor não oferece os controles locais esperados.")
         adb=self._command([str(engine/"adb.exe"),"version"],engine)
-        if "Android Debug Bridge version" not in adb:raise ControlError("ADB oficial indisponível.")
+        match=re.search(r"(?m)^Android Debug Bridge version 1\.0\.([0-9]{1,5})(?:\s|$)",adb)
+        if not match:raise ControlError("ADB oficial indisponível.")
+        return int(match.group(1))
 
-    def _list(self,engine):
-        return parse_devices(self._command([str(engine/"adb.exe"),"-H","127.0.0.1","-P","5037","devices","-l"],engine))
+    def _list(self,expected_version):
+        server=self._host_query("version")
+        if not isinstance(server,bytes) or not re.fullmatch(rb"[0-9a-fA-F]{4}",server) or int(server,16)!=expected_version:
+            raise ControlError("Servidor ADB local incompatível. Nenhum reinício será feito.")
+        raw=self._host_query("devices")
+        try:body=raw.decode("utf-8","strict")
+        except (UnicodeError,AttributeError):raise ControlError("Resposta ADB inválida.") from None
+        return parse_devices("List of devices attached\n"+body)
 
     def discover(self):
         if self.active():raise ControlError("Encerre a sessão de controle local antes de listar.")
         if self._cancel.is_set():raise ControlError("Controle local cancelado.")
-        engine=self._engine();self._check_version(engine)
+        engine=self._engine();expected_version=self._check_version(engine)
         if self._cancel.is_set():raise ControlError("Controle local cancelado.")
-        return self._list(engine)
+        return self._list(expected_version)
 
     def _assert_no_other_scrcpy(self,engine):
         # Read-only local process inventory for one executable name; never stop any unrelated process.
@@ -188,21 +233,22 @@ class LocalControl:
     def active(self):
         with self._lock:return self._starting or (self._process is not None and self._process.poll() is None)
 
-    def start(self,device,size,fps,confirmed):
+    def start(self,device,size,fps,confirmed,keyboard=False):
         if confirmed is not True or not recognized(device):raise ControlError("Selecione e confirme uma conexão local autorizada.")
-        if type(size) is not int or size not in QUALITY or type(fps) is not int or fps not in FPS:raise ControlError("Qualidade ou taxa de quadros inválida.")
+        if type(size) is not int or size not in QUALITY or type(fps) is not int or fps not in FPS or type(keyboard) is not bool:raise ControlError("Qualidade, taxa de quadros ou entrada inválida.")
         with self._lock:
             if self.active():raise ControlError("Já existe uma operação de controle local.")
             if self._cancel.is_set():raise ControlError("Controle local cancelado. Inicie uma nova seleção explícita.")
             self._starting=True;self._process=None
         try:
-            engine=self._engine();self._check_version(engine)
+            engine=self._engine();expected_version=self._check_version(engine)
             if self._cancel.is_set():raise ControlError("Controle local cancelado.")
-            if device not in self._list(engine):raise ControlError("Dispositivo não está autorizado no mesmo endereço. Atualize a lista no PC; não será reconectado automaticamente.")
+            if device not in self._list(expected_version):raise ControlError("Dispositivo não está autorizado no mesmo endereço. Atualize a lista no PC; não será reconectado automaticamente.")
             if self._cancel.is_set():raise ControlError("Controle local cancelado.")
             self._assert_no_other_scrcpy(engine)
             engine=self._engine()  # verify original ZIP and installed runtime again at launch boundary
-            args=control_args(engine,device,size,fps,confirmed)
+            if device not in self._list(expected_version):raise ControlError("O dispositivo já não está autorizado no mesmo endereço.")
+            args=control_args(engine,device,size,fps,confirmed,keyboard)
             with self._lock:
                 if self._cancel.is_set():raise ControlError("Controle local cancelado.")
                 try:self._process=self._popen(args,cwd=str(engine),env=local_env(engine),shell=False,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)

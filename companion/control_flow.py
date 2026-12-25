@@ -39,15 +39,15 @@ class LocalFlow:
         self._worker("discover",self.runner.discover)
         return True
 
-    def start(self,device,size,fps,confirmed):
+    def start(self,device,size,fps,confirmed,keyboard=False):
         if self.state!="choose" or confirmed is not True or device not in self.devices:return False
-        if type(size) is not int or size not in (720,960,1080) or type(fps) is not int or fps not in (15,20):return False
+        if type(size) is not int or size not in (720,960,1080) or type(fps) is not int or fps not in (15,20) or type(keyboard) is not bool:return False
         self.state="starting"
         self.job_pending=True
         runner=self.runner
         def launch():
             if self.cancel.is_set():return None
-            try:return runner.start(device,size,fps,confirmed=True)
+            try:return runner.start(device,size,fps,confirmed=True,keyboard=keyboard)
             finally:
                 # A cancellation can occur immediately before the runner's own start lock.
                 # Clean up after the start call returns, even if the parallel stop ran earlier.

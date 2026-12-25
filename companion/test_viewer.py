@@ -90,30 +90,29 @@ class ProtocolTest(unittest.TestCase):
 
     def test_gui_default_is_visible_and_requires_explicit_start(self):
         tk=Mock(); ttk=Mock(); root=Mock()
-        state={"value":False}
-        var=Mock()
-        var.get.side_effect=lambda:state["value"]
-        var.set.side_effect=lambda value:state.update(value=value)
         def boolean_var(value):
-            state["value"]=value
+            state={"value":value};var=Mock()
+            var.get.side_effect=lambda:state["value"]
+            var.set.side_effect=lambda new:state.update(value=new)
             return var
         tk.BooleanVar.side_effect=boolean_var
         with patch.object(viewer,"tk",tk,create=True), patch.object(viewer,"ttk",ttk,create=True), \
              patch.object(viewer.Viewer,"refresh_networks"),patch.object(viewer,"Session") as session:
             v=viewer.Viewer(root)
-            self.assertTrue(var.get())
+            self.assertTrue(v.unlimited.get())
             session.assert_not_called()
-            tk.Checkbutton.assert_called_once()
-            self.assertEqual(tk.Checkbutton.call_args.kwargs["text"],"Sem limite de duração")
-            self.assertEqual(tk.Checkbutton.call_args.kwargs["command"],v.update_duration_label)
+            self.assertFalse(v.control_keyboard.get())
+            self.assertEqual(tk.Checkbutton.call_count,2)
+            duration_box=next(c for c in tk.Checkbutton.call_args_list if c.kwargs.get("text")=="Sem limite de duração")
+            self.assertEqual(duration_box.kwargs["command"],v.update_duration_label)
             qr_call=next(c for c in tk.Button.call_args_list if c.kwargs.get("text")=="Gerar QR · Sem limite")
             self.assertEqual(qr_call.kwargs["command"],v.start)
-            state["value"]=False
+            v.unlimited.set(False)
             v.update_duration_label()
             v.start_button.config.assert_called_with(text="Gerar QR · 15 min")
             session.assert_not_called()
             v.reset_duration_choice()
-            self.assertTrue(var.get())
+            self.assertTrue(v.unlimited.get())
             v.start_button.config.assert_called_with(text="Gerar QR · Sem limite")
             session.assert_not_called()
             v.ip.get.return_value="192.168.1.2"

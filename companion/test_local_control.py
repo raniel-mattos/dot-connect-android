@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from local_control import (LocalControl,ControlError,Device,private_endpoint,parse_devices,control_args,
-    _verify_archive,ENGINE_FOLDER,WINDOW_TITLE,local_env)
+    _verify_archive,ENGINE_FOLDER,WINDOW_TITLE,local_env,adb_host_query)
 
 HEADER="List of devices attached\n"
 GOOD="192.168.2.55:38123\tdevice product:X6852-OP model:Infinix_X6852 device:Infinix-X6852 transport_id:3\n"
@@ -21,21 +21,26 @@ class FakeProcess:
         self.rc=0;return self.rc
 
 class FakeCommands:
-    def __init__(self):self.calls=[];self.launches=[];self.devices=HEADER+GOOD;self.tasklist="";self.version="scrcpy 5.2 <official>\n";self.help=HELP;self.proc=FakeProcess();self.before_list=None
+    def __init__(self):self.calls=[];self.launches=[];self.devices=HEADER+GOOD;self.tasklist="";self.version="scrcpy 5.2 <official>\n";self.help=HELP;self.proc=FakeProcess();self.before_list=None;self.host_calls=[];self.server=b"0029";self.fail_host=False
     def run(self,args,**kwargs):
         self.calls.append((args,kwargs));name=Path(args[0]).name
         if name=="scrcpy.exe" and args[1]=="--version":out=self.version
         elif name=="scrcpy.exe" and args[1]=="--help":out=self.help
         elif name=="adb.exe" and args[1]=="version":out="Android Debug Bridge version 1.0.41"
-        elif name=="adb.exe" and args[1:]==["-H","127.0.0.1","-P","5037","devices","-l"]:
-            if self.before_list:self.before_list()
-            out=self.devices
         elif name=="tasklist.exe":out=self.tasklist
         else:raise AssertionError(args)
         return SimpleNamespace(returncode=0,stdout=out)
     def popen(self,args,**kwargs):self.launches.append((args,kwargs));return self.proc
+    def host_query(self,kind):
+        self.host_calls.append(kind)
+        if self.fail_host:raise ControlError("Servidor local ausente.")
+        if kind=="version":return self.server
+        if kind=="devices":
+            if self.before_list:self.before_list()
+            return self.devices.removeprefix(HEADER).encode()
+        raise AssertionError(kind)
     def engine(self,home):return home/ENGINE_FOLDER
-    def control(self):return LocalControl(Path("/fake"),run=self.run,popen=self.popen,verify=self.engine,platform="win32")
+    def control(self):return LocalControl(Path("/fake"),run=self.run,popen=self.popen,verify=self.engine,platform="win32",host_query=self.host_query)
 
 class LocalControlTests(unittest.TestCase):
     def test_private_endpoint(self):
@@ -58,10 +63,41 @@ class LocalControlTests(unittest.TestCase):
         c.start(DEV,960,20,True);self.assertTrue(c.active());self.assertEqual(len(f.launches),1)
         argv,kw=f.launches[0]
         self.assertEqual(argv,["/fake/"+ENGINE_FOLDER+"/scrcpy.exe","--serial="+DEV.serial,"--window-title="+WINDOW_TITLE,"--video-codec=h264","--max-size=960","--max-fps=20","--video-bit-rate=2500000","--no-audio","--no-clipboard-autosync","--keyboard=disabled","--mouse=sdk","--gamepad=disabled","--no-power-on"])
-        self.assertIs(kw["shell"],False);self.assertEqual(kw["env"]["ADB_SERVER_SOCKET"],"tcp:127.0.0.1:5037")
-        for args,kwargs in f.calls:self.assertIs(kwargs["shell"],False)
+        self.assertIs(kw["shell"],False);self.assertEqual(kw["env"]["ADB_SERVER_SOCKET"],"tcp:127.0.0.1:5037");self.assertEqual(kw["env"]["ADB_MDNS_AUTO_CONNECT"],"0")
+        for args,kwargs in f.calls:
+            self.assertIs(kwargs["shell"],False);self.assertNotIn("devices",args);self.assertNotIn("start-server",args);self.assertNotIn("kill-server",args)
+        self.assertEqual(f.host_calls,["version","devices","version","devices","version","devices"])
         with self.assertRaises(ControlError):c.start(DEV,720,15,True)
         self.assertTrue(c.stop());self.assertEqual(f.proc.terminated,1);self.assertFalse(c.active())
+    def test_optional_keyboard_explicit_and_server_absence(self):
+        f=FakeCommands();c=f.control();f.fail_host=True
+        with self.assertRaises(ControlError):c.discover()
+        with self.assertRaises(ControlError):c.start(DEV,960,20,True,True)
+        self.assertFalse(f.launches);f.fail_host=False;f.server=b"0028"
+        with self.assertRaises(ControlError):c.start(DEV,960,20,True,True)
+        self.assertFalse(f.launches);f.server=b"0029"
+        with self.assertRaises(ControlError):c.start(DEV,960,20,True,"yes")
+        c.start(DEV,960,20,True,True);self.assertIn("--keyboard=sdk",f.launches[0][0]);self.assertNotIn("--keyboard=disabled",f.launches[0][0]);c.stop()
+    def test_fixed_local_adb_services_protocol(self):
+        class FakeSocket:
+            def __init__(self,data):self.data=data;self.sent=b""
+            def __enter__(self):return self
+            def __exit__(self,*_args):pass
+            def settimeout(self,_value):pass
+            def sendall(self,d):self.sent+=d
+            def recv(self,n):d=self.data[:min(2,n)];self.data=self.data[len(d):];return d
+        f=FakeSocket(b"OKAY00040029")
+        with patch("local_control.socket.create_connection",return_value=f) as conn:
+            self.assertEqual(adb_host_query("version"),b"0029");conn.assert_called_once_with(("127.0.0.1",5037),timeout=1.5);self.assertEqual(f.sent,b"000chost:version")
+        f=FakeSocket(b"OKAY0000")
+        with patch("local_control.socket.create_connection",return_value=f):self.assertEqual(adb_host_query("devices"),b"");self.assertEqual(f.sent,b"000ehost:devices-l")
+        with patch("local_control.socket.create_connection",side_effect=OSError):
+            with self.assertRaises(ControlError):adb_host_query("version")
+        with patch("local_control.socket.create_connection",return_value=FakeSocket(b"FAIL0000")):
+            with self.assertRaises(ControlError):adb_host_query("devices")
+        with patch("local_control.socket.create_connection") as conn:
+            with self.assertRaises(ControlError):adb_host_query("shell")
+            conn.assert_not_called()
     def test_fail_stale_other_process_wrong_engine(self):
         f=FakeCommands();c=f.control();f.devices=HEADER+SECOND
         with self.assertRaises(ControlError):c.start(DEV,720,15,True)

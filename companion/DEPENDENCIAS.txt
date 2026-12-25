@@ -24,7 +24,7 @@ ZIP original: https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy
 SHA256: f5f70ed1f7fa09577f1b6d79743623bfd52f325c5e4d3c37eec6771d8234e0fa
 Mantenha o ZIP original no Downloads do usuário: scrcpy-win64-v5.2.zip
 Arquivos extraídos exatamente em Downloads/scrcpy-5.2-local/scrcpy-win64-v5.2/.
-O visualizador verifica o ZIP completo e compara todos os arquivos extraídos ao original, recusa arquivos extras/links, confirma versão/ajuda do scrcpy e ADB local. Sem download ou instalação automática. Nenhum binário scrcpy, chave ADB ou dado de dispositivo é distribuído com o ZIP Dot Connect.
+O visualizador verifica o ZIP completo e compara todos os arquivos extraídos ao original, recusa arquivos extras/links, confirma versão/ajuda do scrcpy e ADB local. O servidor ADB deve já estar ativo em loopback com versão compatível; só consulta serviços oficiais read-only host:version e host:devices-l. O ambiente filho desativa auto-connect mDNS, mas daemon já existente e motor oficial têm comportamento próprio. Sem download ou instalação automática. Nenhum binário scrcpy, chave ADB ou dado de dispositivo é distribuído com o ZIP Dot Connect.
 
 Depuração sem fio é opção do próprio Android, autorizada/revogada manualmente no aparelho:
 https://developer.android.com/tools/adb#wireless-android11-command-line

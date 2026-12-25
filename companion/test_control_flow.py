@@ -1,4 +1,5 @@
 import threading
+import sys
 import time
 import unittest
 from types import SimpleNamespace
@@ -18,8 +19,8 @@ class FakeRunner:
     def discover(self):
         self.calls.append("discover")
         return (self.device,)
-    def start(self,device,size,fps,confirmed):
-        self.calls.append(("start",device,size,fps,confirmed))
+    def start(self,device,size,fps,confirmed,keyboard=False):
+        self.calls.append(("start",device,size,fps,confirmed,keyboard))
         self.enter.set()
         self.release.wait(1)
         self.child=True
@@ -55,7 +56,7 @@ class ControlFlowTest(unittest.TestCase):
         self.assertEqual(runner.calls,["discover"])
         runner.release.set()
         self.assertTrue(flow.start(runner.device,960,20,True));until(flow,"active")
-        self.assertEqual(runner.calls[-1],("start",runner.device,960,20,True))
+        self.assertEqual(runner.calls[-1],("start",runner.device,960,20,True,False))
         self.assertFalse(flow.discover(factory))
         runner.exit_code=0;until(flow,"idle")
         self.assertFalse(runner.child)
@@ -86,28 +87,34 @@ class ControlFlowTest(unittest.TestCase):
         self.assertFalse(runner.child)
 
     def test_viewer_explicit_dialog_and_selected_device_only(self):
-        from tkinter import messagebox
+        messagebox=SimpleNamespace(askyesno=Mock())
         v=viewer.Viewer.__new__(viewer.Viewer)
         v.root=Mock();v.session=None;v.closing=False
         v.control=Mock(state="choose")
         edge=FakeRunner().device
         v.control.devices=(edge,)
         v.control_device=Mock();v.control_resolution=Mock();v.control_fps=Mock()
-        v.control_launch=Mock();v.status=Mock()
+        v.control_launch=Mock();v.status=Mock();v.control_keyboard=Mock();v.control_keyboard_box=Mock()
+        v.control_keyboard.get.return_value=False
         v.control_resolution.get.return_value="960";v.control_fps.get.return_value="20"
         v.control_device.current.return_value=-1
-        with patch.object(messagebox,"askyesno",return_value=True) as dialog:
-            v.launch_control();dialog.assert_not_called()
-            v.control.start.assert_not_called()
-        v.control_device.current.return_value=0
-        with patch.object(messagebox,"askyesno",return_value=False) as dialog:
-            v.launch_control()
-            self.assertEqual(dialog.call_args.kwargs["default"],"no")
-            self.assertIn("ponteiro",dialog.call_args.args[1])
-            v.control.start.assert_not_called()
-        with patch.object(messagebox,"askyesno",return_value=True):
-            v.launch_control()
-            v.control.start.assert_called_once_with(edge,960,20,True)
+        with patch.dict(sys.modules,{"tkinter":SimpleNamespace(messagebox=messagebox)}):
+            with patch.object(messagebox,"askyesno",return_value=True) as dialog:
+                v.launch_control();dialog.assert_not_called()
+                v.control.start.assert_not_called()
+            v.control_device.current.return_value=0
+            with patch.object(messagebox,"askyesno",return_value=False) as dialog:
+                v.launch_control()
+                self.assertEqual(dialog.call_args.kwargs["default"],"no")
+                self.assertIn("ponteiro",dialog.call_args.args[1])
+                v.control.start.assert_not_called()
+            with patch.object(messagebox,"askyesno",return_value=True):
+                v.launch_control()
+                v.control.start.assert_called_once_with(edge,960,20,True,False)
+            v.control.start.reset_mock();v.control_keyboard.get.return_value=True
+            with patch.object(messagebox,"askyesno",return_value=True) as dialog:
+                v.launch_control();v.control.start.assert_called_once_with(edge,960,20,True,True)
+                self.assertIn("ativado para entrada manual",dialog.call_args.args[1])
 
     def test_viewer_exclusion_and_close_wait(self):
         v=viewer.Viewer.__new__(viewer.Viewer)
