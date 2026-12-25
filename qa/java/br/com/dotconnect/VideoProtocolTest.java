@@ -85,6 +85,24 @@ public final class VideoProtocolTest {
             new VideoDispatch.Sink(){public void send(int kind,long p,byte[] data){writes.incrementAndGet();}},
             new VideoDispatch.Resync(){public void drop(){drops.incrementAndGet();}}));
         check(writes.get()==0&&drops.get()==2);staleDelta.dispose();
+        // Rotation during CONFIG ACK: old epoch cannot start its IDR, old codec cannot publish,
+        // new epoch requires its own config and key; revocation prevents a new stream.
+        final VideoQueue rotated=new VideoQueue();final long rg=rotated.begin();final long re=rotated.epoch(rg);
+        rotated.config(rg,re,CONFIG,ALLOW);check(rotated.offer(rg,re,IDR.clone(),true,1,0,ALLOW));
+        final VideoQueue.Unit oldKey=rotated.poll(rg,0,ALLOW);final long[] newEpoch={0};writes.set(0);
+        check(!VideoDispatch.dispatch(oldKey,new VideoDispatch.Clock(){public long now(){return 0;}},
+            new VideoDispatch.Sink(){public void send(int kind,long p,byte[] data){check(kind==VideoTransport.CONFIG);writes.incrementAndGet();newEpoch[0]=rotated.resetStream(rg,ALLOW);}},
+            new VideoDispatch.Resync(){public void drop(){throw new AssertionError("old epoch must not reset fresh stream");}},
+            new VideoDispatch.Current(){public boolean allowed(){return rotated.current(rg,re);}}));
+        check(writes.get()==1&&newEpoch[0]>re);oldKey.dispose();byte[] oldFrame=IDR.clone();
+        rotated.config(rg,re,CONFIG,ALLOW);check(!rotated.offer(rg,re,oldFrame,true,2,0,ALLOW)&&oldFrame[4]==0);
+        check(!rotated.offer(rg,newEpoch[0],IDR.clone(),true,3,0,ALLOW));
+        byte[] landscapeConfig=cat(new byte[]{0,0,0,1,0x67,0x42,0x21},PPS);
+        rotated.config(rg,newEpoch[0],landscapeConfig,ALLOW);check(!rotated.offer(rg,newEpoch[0],DELTA.clone(),false,4,0,ALLOW));
+        check(rotated.offer(rg,newEpoch[0],IDR.clone(),true,5,0,ALLOW));
+        VideoQueue.Unit newKey=rotated.poll(rg,0,ALLOW);check(newKey.epoch==newEpoch[0]&&Arrays.equals(newKey.config,landscapeConfig));newKey.dispose();
+        rotated.resync(rg,re,ALLOW);check(rotated.offer(rg,newEpoch[0],DELTA.clone(),false,6,0,ALLOW));
+        rotated.end(rg);check(rotated.resetStream(rg,ALLOW)==0);
         System.out.println("PASS AVC normalization/config/IDR, malformed, bounded GOP drop + sync recovery, age, cross-gen, DCV2 version/framing/ACK/revocation");
     }
 }

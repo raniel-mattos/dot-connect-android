@@ -12,6 +12,9 @@ import android.media.projection.MediaProjectionManager;
 import android.os.*;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Display;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.nio.ByteBuffer;
 
 /** Consent-based H.264 hardware Surface capture. No raw screen pixels in app memory. */
@@ -58,8 +61,76 @@ public final class ProjectionService extends Service {
     private HardwareAvc encoder;
     private Handler main, captureHandler, transportHandler;
     private HandlerThread captureWorker,transportWorker;
-    private boolean receiverRegistered;
-    private long basePts=-1,lastPts=-1,lastIdr,lastSyncRequest,lastAdapt,lastDropCount,lastSend;
+    private boolean receiverRegistered,displayListenerRegistered;
+    // Size callbacks run on main; encoder/display changes ONLY on capture owner.
+    private static final class Shape {
+        final int width,height,density;
+        Shape(int w,int h,int d){width=w;height=h;density=d;}
+        boolean valid(){return width>0&&height>0&&width<=16384&&height<=16384&&density>0;}
+        boolean same(Shape o){return o!=null&&width==o.width&&height==o.height&&density==o.density;}
+    }
+    private static final class Resize {final Shape shape;final long epoch;Resize(Shape s,long e){shape=s;epoch=e;}}
+    private volatile Shape captureShape,requestedShape;
+    private volatile long captureEpoch;
+    private final AtomicReference<Resize> pendingResize=new AtomicReference<>();
+    private final AtomicBoolean resizeQueued=new AtomicBoolean();
+    private final Runnable resizeTask=new Runnable(){public void run(){applyResize();}};
+    private final DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
+        public void onDisplayAdded(int id){} public void onDisplayRemoved(int id){}
+        public void onDisplayChanged(int id){if(id==Display.DEFAULT_DISPLAY&&Build.VERSION.SDK_INT<34){try{requestShape(realShape());}catch(RuntimeException e){endSession("Falha ao atualizar tamanho da tela");}}}
+    };
+    private Shape realShape(){
+        Display d=getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if(d==null)throw new IllegalStateException("Tela indisponível");
+        DisplayMetrics m=new DisplayMetrics();d.getRealMetrics(m);return new Shape(m.widthPixels,m.heightPixels,m.densityDpi);
+    }
+    private void requestShape(Shape shape){
+        if(shape==null||!shape.valid()||finishing||activeService!=this)return;
+        Shape previous=requestedShape;requestedShape=shape;
+        if(state()==SessionGate.State.ACTIVE&&!shape.same(previous)&&(!shape.same(captureShape)||resizeQueued.get()))queueResize(shape);
+    }
+    private void queueResize(Shape shape){
+        if(!shareAllowed())return;
+        long epoch=VIDEO.resetStream(generation,permit);if(epoch==0)return;
+        pendingResize.set(new Resize(shape,epoch));
+        if(resizeQueued.compareAndSet(false,true)){
+            Handler h=captureHandler;if(h==null||!h.post(resizeTask))endSession("Falha ao solicitar redimensionamento");
+        }
+    }
+    private void applyResize(){
+        try{
+            Handler h=captureHandler;if(h!=null)h.removeCallbacks(drain);
+            Resize resize;
+            while((resize=pendingResize.getAndSet(null))!=null&&shareAllowed()){
+                if(!VIDEO.current(generation,resize.epoch))continue;
+                // Detach before retiring the encoder; keep the SINGLE VirtualDisplay and consent.
+                display.setSurface(null);
+                if(!encoder.close())throw new IllegalStateException("Encoder anterior não liberado");
+                encoder=new HardwareAvc();
+                if(!shareAllowed())return;
+                encoder.open(resize.shape.width,resize.shape.height,permit);
+                if(!shareAllowed())return;
+                display.resize(encoder.width,encoder.height,resize.shape.density);
+                display.setSurface(encoder.surface);
+                // Never reuse old SPS/PPS, framing, timestamps or queued GOP after size change.
+                if(codecConfig!=null){java.util.Arrays.fill(codecConfig,(byte)0);codecConfig=null;}
+                framing=AvcBitstream.Framing.UNKNOWN;nalLengthSize=4;ptsOffset=lastPts<0?0:lastPts+1;basePts=-1;
+                everIdr=false;lastIdr=SystemClock.elapsedRealtime();lastSyncRequest=0;lastAdapt=0;
+                initialBitrate=encoder.bitrate;lastDropCount=VIDEO.dropped(generation);adaptation=true;
+                captureShape=resize.shape;captureEpoch=resize.epoch;
+                STATS.configure(encoder.name,encoder.width,encoder.height,encoder.fps,encoder.bitrate);
+            }
+            if(shareAllowed()&&VIDEO.current(generation,captureEpoch)&&h!=null)h.post(drain);
+        }catch(Exception e){fail("Falha ao redimensionar vídeo",e);}
+        catch(OutOfMemoryError e){fail("Memória insuficiente ao redimensionar vídeo",e);}
+        finally{
+            resizeQueued.set(false);
+            if(pendingResize.get()!=null&&shareAllowed()&&resizeQueued.compareAndSet(false,true)){
+                Handler h=captureHandler;if(h==null||!h.post(resizeTask))revokeFromWorker("Falha ao solicitar redimensionamento");
+            }
+        }
+    }
+    private long basePts=-1,lastPts=-1,ptsOffset,lastIdr,lastSyncRequest,lastAdapt,lastDropCount,lastSend;
     private int initialBitrate,nalLengthSize=4;
     private AvcBitstream.Framing framing=AvcBitstream.Framing.UNKNOWN;
     private byte[] codecConfig;
@@ -84,7 +155,13 @@ public final class ProjectionService extends Service {
         main.postDelayed(this,2000);
     }};
     private final BroadcastReceiver screenOff=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))endSession("Tela desligada");}};
-    private final MediaProjection.Callback callback=new MediaProjection.Callback(){@Override public void onStop(){endSession("Captura revogada pelo Android");}};
+    private final MediaProjection.Callback callback=new MediaProjection.Callback(){
+        @Override public void onStop(){endSession("Captura revogada pelo Android");}
+        // API 34 callback; no @Override because this pilot compiles against API 33.
+        public void onCapturedContentResize(int width,int height){
+            if(Build.VERSION.SDK_INT>=34)requestShape(new Shape(width,height,getResources().getDisplayMetrics().densityDpi));
+        }
+    };
     private final Runnable drain=new Runnable(){public void run(){drainEncoder();}};
     private final Runnable sendTick=new Runnable(){public void run(){
         final RemoteViewer connection=viewer;
@@ -97,11 +174,13 @@ public final class ProjectionService extends Service {
             if(unit!=null){
                 if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para envio");return;}
                 final long started=SystemClock.elapsedRealtime();
+                final long epoch=unit.epoch;
                 boolean delivered=VideoDispatch.dispatch(unit,new VideoDispatch.Clock(){public long now(){return SystemClock.elapsedRealtime();}},
                     new VideoDispatch.Sink(){public void send(int kind,long pts,byte[] payload)throws java.io.IOException{
                         connection.send(kind,pts,payload,permit);lastSend=SystemClock.elapsedRealtime();
                     }},
-                    new VideoDispatch.Resync(){public void drop(){VIDEO.resync(generation,permit);}});
+                    new VideoDispatch.Resync(){public void drop(){VIDEO.resync(generation,epoch,permit);}},
+                    new VideoDispatch.Current(){public boolean allowed(){return shareAllowed()&&VIDEO.current(generation,epoch);}});
                 if(delivered){
                     STATS.sent(unit.bytes(),started-unit.queuedAt,lastSend-started);
                     if(unit.key&&!videoDelivered){
@@ -186,10 +265,11 @@ public final class ProjectionService extends Service {
             projection=pm.getMediaProjection(result,data);
             if(projection==null){endSession("Captura indisponível");return START_NOT_STICKY;}
             projection.registerCallback(callback,main);
-            final DisplayMetrics metrics=getResources().getDisplayMetrics();
+            final Shape metrics=realShape();
+            if(requestedShape==null)requestedShape=metrics;
             captureWorker=new HandlerThread("avc-encoder");captureWorker.start();
             captureHandler=new Handler(captureWorker.getLooper());
-            generation=VIDEO.begin();deadline=SystemClock.elapsedRealtime()+MAX_SESSION_MS;running=true;
+            generation=VIDEO.begin();captureEpoch=VIDEO.epoch(generation);deadline=SystemClock.elapsedRealtime()+MAX_SESSION_MS;running=true;
             STATS.reset(SystemClock.elapsedRealtime());
             if(!captureHandler.post(new Runnable(){public void run(){setupEncoder(metrics);}})){endSession("Encoder não iniciou");return START_NOT_STICKY;}
             main.postDelayed(startupTimeout,10000);
@@ -202,16 +282,17 @@ public final class ProjectionService extends Service {
         try{return getSystemService(PowerManager.class).isInteractive()&&!getSystemService(KeyguardManager.class).isDeviceLocked()
             &&notificationsEnabled(getSystemService(NotificationManager.class));}catch(RuntimeException e){return false;}
     }
-    private void setupEncoder(DisplayMetrics metrics){
+    private void setupEncoder(Shape metrics){
         try{
             if(!startingAllowed()){revokeFromWorker("Sessão não autorizada para criar encoder");return;}
             encoder=new HardwareAvc();
-            encoder.open(Math.max(1,metrics.widthPixels),Math.max(1,metrics.heightPixels),new ShareGuard.Permit(){public boolean allowed(){return startingAllowed();}});
+            encoder.open(metrics.width,metrics.height,new ShareGuard.Permit(){public boolean allowed(){return startingAllowed();}});
             initialBitrate=encoder.bitrate;
             if(!startingAllowed()){revokeFromWorker("Sessão não autorizada antes do display");return;}
-            display=projection.createVirtualDisplay("Dot Connect AVC",encoder.width,encoder.height,metrics.densityDpi,
+            display=projection.createVirtualDisplay("Dot Connect AVC",encoder.width,encoder.height,metrics.density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,encoder.surface,null,main);
             if(display==null){revokeFromWorker("Display de vídeo indisponível");return;}
+            captureShape=metrics;
             STATS.configure(encoder.name,encoder.width,encoder.height,encoder.fps,encoder.bitrate);
             main.post(new Runnable(){public void run(){activateVideo();}});
         }catch(Exception e){fail("Falha no encoder hardware",e);}
@@ -224,10 +305,15 @@ public final class ProjectionService extends Service {
             IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
             if(Build.VERSION.SDK_INT>=33)registerReceiver(screenOff,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(screenOff,filter);
             receiverRegistered=true;
+            if(Build.VERSION.SDK_INT<34){
+                getSystemService(DisplayManager.class).registerDisplayListener(displayListener,main);displayListenerRegistered=true;
+                requestedShape=realShape();
+            }
             if(!GATE.activate()){endSession("Estado de sessão inválido");return;}
             lastIdr=SystemClock.elapsedRealtime();activatedAt=lastIdr;
             if(!shareAllowed()){endSession("Sessão não autorizada para captura");return;}
-            if(!captureHandler.post(drain)){endSession("Encoder não iniciou drenagem");return;}
+            if(requestedShape!=null&&!requestedShape.same(captureShape))queueResize(requestedShape);
+            else if(!captureHandler.post(drain)){endSession("Encoder não iniciou drenagem");return;}
             startTransport(viewer);
             main.postDelayed(expiry,Math.max(0,deadline-SystemClock.elapsedRealtime()));
             main.postDelayed(monitor,2000);
@@ -242,7 +328,7 @@ public final class ProjectionService extends Service {
         byte[] merged=AvcBitstream.mergeConfig(codecConfig,parsed.bytes);
         if(codecConfig!=null)java.util.Arrays.fill(codecConfig,(byte)0);
         codecConfig=merged;java.util.Arrays.fill(parsed.bytes,(byte)0);
-        if(AvcBitstream.completeConfig(codecConfig)&&shareAllowed())VIDEO.config(generation,codecConfig,permit);
+        if(AvcBitstream.completeConfig(codecConfig)&&shareAllowed())VIDEO.config(generation,captureEpoch,codecConfig,permit);
     }
     private void readFormat(MediaFormat format){
         for(String name:new String[]{"csd-0","csd-1","csd-2"}){
@@ -254,12 +340,13 @@ public final class ProjectionService extends Service {
         }
     }
     private void drainEncoder(){
+        if(!VIDEO.current(generation,captureEpoch))return;
         if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para encoder");return;}
         try{
             long now=SystemClock.elapsedRealtime();
             if(now-lastSyncRequest>=500&&VIDEO.takeSyncRequest(generation,permit)){encoder.requestKey();lastSyncRequest=now;}
             if(!everIdr&&now-lastIdr>8000){revokeFromWorker("Encoder não produziu IDR inicial");return;}
-            for(int count=0;count<6&&shareAllowed();count++){
+            for(int count=0;count<6&&shareAllowed()&&VIDEO.current(generation,captureEpoch);count++){
                 int index=encoder.codec.dequeueOutputBuffer(bufferInfo,count==0?20000:0);
                 if(index==MediaCodec.INFO_TRY_AGAIN_LATER)break;
                 if(index==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){readFormat(encoder.codec.getOutputFormat());continue;}
@@ -269,7 +356,7 @@ public final class ProjectionService extends Service {
                 try{
                     int size=bufferInfo.size;
                     if(size<0||size>AvcBitstream.MAX_PACKET)throw new IllegalArgumentException("Acesso AVC grande");
-                    if(size>0&&shareAllowed()){
+                    if(size>0&&shareAllowed()&&VIDEO.current(generation,captureEpoch)){
                         ByteBuffer output=encoder.codec.getOutputBuffer(index);
                         if(output==null||bufferInfo.offset<0||bufferInfo.offset+(long)size>output.capacity())throw new IllegalArgumentException("Buffer AVC inválido");
                         ByteBuffer copy=output.duplicate();copy.clear();copy.position(bufferInfo.offset);copy.limit(bufferInfo.offset+size);
@@ -278,6 +365,7 @@ public final class ProjectionService extends Service {
                 }finally{encoder.codec.releaseOutputBuffer(index,false);}
                 if(raw!=null)try{
                     if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para quadro AVC");return;}
+                    if(!VIDEO.current(generation,captureEpoch))return;
                     if((flags&MediaCodec.BUFFER_FLAG_PARTIAL_FRAME)!=0)throw new IllegalArgumentException("Encoder forneceu quadro parcial");
                     if((flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0)updateConfig(raw);
                     else processAccessUnit(raw,pts);
@@ -289,7 +377,7 @@ public final class ProjectionService extends Service {
         }catch(Exception e){fail("Falha no encoder",e);return;}
         catch(OutOfMemoryError e){fail("Memória insuficiente no encoder",e);return;}
         Handler handler=captureHandler;
-        if(shareAllowed()&&handler!=null)handler.postDelayed(drain,5);
+        if(shareAllowed()&&handler!=null){if(VIDEO.current(generation,captureEpoch))handler.postDelayed(drain,5);}
         else revokeFromWorker("Sessão não autorizada para encoder");
     }
     private void processAccessUnit(byte[] raw,long sourcePts){
@@ -308,12 +396,12 @@ public final class ProjectionService extends Service {
                 byte[] stripped=AvcBitstream.withoutConfig(annex);java.util.Arrays.fill(annex,(byte)0);annex=stripped;
             }
             if(basePts<0)basePts=sourcePts;
-            long pts=sourcePts-basePts;
+            long pts=ptsOffset+sourcePts-basePts;
             if(pts<0||pts>901000000L)throw new IllegalArgumentException("PTS AVC inválido");
-            if(lastPts>=0&&pts<=lastPts){VIDEO.resync(generation,permit);return;}
+            if(lastPts>=0&&pts<=lastPts){VIDEO.resync(generation,captureEpoch,permit);return;}
             lastPts=pts;STATS.encoded();
             if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para enfileirar vídeo");return;}
-            boolean accepted=VIDEO.offer(generation,annex,key,pts,SystemClock.elapsedRealtime(),permit);
+            boolean accepted=VIDEO.offer(generation,captureEpoch,annex,key,pts,SystemClock.elapsedRealtime(),permit);
             if(key&&accepted){everIdr=true;lastIdr=SystemClock.elapsedRealtime();}
             transferred=true; // queue takes ownership and zeroes dropped payloads
         }finally{if(!transferred)java.util.Arrays.fill(annex,(byte)0);}
@@ -355,6 +443,8 @@ public final class ProjectionService extends Service {
         GATE.stop();revokeImmediately();
         remoteConnected=false;remoteRequested=false;
         if(main!=null){main.removeCallbacks(startupTimeout);main.removeCallbacks(expiry);main.removeCallbacks(monitor);}
+        pendingResize.set(null);
+        if(displayListenerRegistered){try{getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);}catch(RuntimeException e){Log.w(TAG,"Falha ao remover listener");}displayListenerRegistered=false;}
         if(receiverRegistered){
             try{unregisterReceiver(screenOff);receiverRegistered=false;}
             catch(RuntimeException e){receiverRegistered=false;Log.w(TAG,"Falha ao remover indicador: "+e.getClass().getSimpleName());}

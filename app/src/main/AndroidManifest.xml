@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="6" android:versionName="0.4.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="7" android:versionName="0.4.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -10,8 +10,6 @@
         <package android:name="com.google.android.gm" />
         <package android:name="ch.protonmail.android" />
         <package android:name="com.openai.chatgpt" />
-        <package android:name="com.teamviewer.quicksupport.market" />
-        <package android:name="com.carriez.flutter_hbb" />
     </queries>
     <application android:name=".DotApplication" android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false" android:theme="@style/AppTheme" android:label="Dot Connect" android:icon="@drawable/ic_dot_connect" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
