@@ -37,3 +37,7 @@ usa ADB ou acessa credenciais. Não é integração nativa com o Dot móvel.
 A capacidade local fica protegida pela conta Windows, não por identidade do Dot;
 outros processos da mesma conta podem chamar o escopo autorizado. Use apenas seu
 PC confiável. A expiração da ponte não encerra o vídeo.
+
+O protocolo local v2 verifica HMAC-SHA256 de ambos os lados; a capacidade de
+sessão não passa no socket. Um processo diferente na porta de um descritor
+antigo não consegue forjar resposta autenticada. Descritores v1 são rejeitados.
