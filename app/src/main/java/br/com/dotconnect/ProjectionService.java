@@ -19,10 +19,9 @@ import java.nio.ByteBuffer;
 
 /** Consent-based H.264 hardware Surface capture. No raw screen pixels in app memory. */
 public final class ProjectionService extends Service {
-    static final String ACTION_START="br.com.dotconnect.START", ACTION_STOP="br.com.dotconnect.STOP", EXTRA_CODE="code", EXTRA_DATA="data", EXTRA_IP="viewer_ip", EXTRA_PIN="viewer_pin", EXTRA_TOKEN="viewer_token";
+    static final String ACTION_START="br.com.dotconnect.START", ACTION_STOP="br.com.dotconnect.STOP", EXTRA_CODE="code", EXTRA_DATA="data", EXTRA_IP="viewer_ip", EXTRA_PIN="viewer_pin", EXTRA_TOKEN="viewer_token", EXTRA_DURATION="duration_mode";
     private static final String CHANNEL="active_projection", TAG="DotConnectSession";
     private static final int NOTIFICATION_ID=71;
-    private static final long MAX_SESSION_MS=15*60*1000L;
     private static final byte[] NO_PAYLOAD=new byte[0];
     private static final VideoQueue VIDEO=new VideoQueue();
     private static final VideoStats STATS=new VideoStats();
@@ -54,6 +53,8 @@ public final class ProjectionService extends Service {
     static boolean isRemoteRequested(){return remoteRequested;}
     static boolean isRemoteConnected(){return remoteConnected;}
     private volatile long generation,deadline;
+    private volatile int durationMode=DurationMode.FINITE;
+    static String durationLabel(){ProjectionService s=activeService;return DurationMode.label(s==null?DurationMode.FINITE:s.durationMode);}
     private final ShareGuard.Permit permit=new ShareGuard.Permit(){public boolean allowed(){return shareAllowed();}};
     private volatile boolean finishing;
     private MediaProjection projection;
@@ -256,7 +257,9 @@ public final class ProjectionService extends Service {
             String ip=intent.getStringExtra(EXTRA_IP);
             remoteConnected=false;
             if(ip==null){endSession("Pareie o visualizador v0.4 primeiro");return START_NOT_STICKY;}
-            viewer=new RemoteViewer(ip,intent.getStringExtra(EXTRA_PIN),intent.getStringExtra(EXTRA_TOKEN));remoteRequested=true;
+            durationMode=intent.getIntExtra(EXTRA_DURATION,DurationMode.FINITE);
+            if(!DurationMode.valid(durationMode)){endSession("Duração inválida");return START_NOT_STICKY;}
+            viewer=new RemoteViewer(ip,intent.getStringExtra(EXTRA_PIN),intent.getStringExtra(EXTRA_TOKEN),durationMode);remoteRequested=true;
             // Promote immediately, before resource/worker allocation.
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             else startForeground(NOTIFICATION_ID,notification());
@@ -270,7 +273,7 @@ public final class ProjectionService extends Service {
             if(requestedShape==null)requestedShape=metrics;
             captureWorker=new HandlerThread("avc-encoder");captureWorker.start();
             captureHandler=new Handler(captureWorker.getLooper());
-            generation=VIDEO.begin();captureEpoch=VIDEO.epoch(generation);deadline=SystemClock.elapsedRealtime()+MAX_SESSION_MS;running=true;
+            generation=VIDEO.begin(durationMode);captureEpoch=VIDEO.epoch(generation);deadline=DurationMode.deadline(SystemClock.elapsedRealtime(),durationMode);running=true;
             STATS.reset(SystemClock.elapsedRealtime());
             if(!captureHandler.post(new Runnable(){public void run(){setupEncoder(metrics);}})){endSession("Encoder não iniciou");return START_NOT_STICKY;}
             main.postDelayed(startupTimeout,10000);
@@ -316,7 +319,7 @@ public final class ProjectionService extends Service {
             if(requestedShape!=null&&!requestedShape.same(captureShape))queueResize(requestedShape);
             else if(!captureHandler.post(drain)){endSession("Encoder não iniciou drenagem");return;}
             startTransport(viewer);
-            main.postDelayed(expiry,Math.max(0,deadline-SystemClock.elapsedRealtime()));
+            if(durationMode==DurationMode.FINITE)main.postDelayed(expiry,Math.max(0,deadline-SystemClock.elapsedRealtime()));
             main.postDelayed(monitor,2000);
         }catch(RuntimeException e){endSession("Falha ao ativar vídeo: "+e.getClass().getSimpleName());}
     }
@@ -398,7 +401,7 @@ public final class ProjectionService extends Service {
             }
             if(basePts<0)basePts=sourcePts;
             long pts=ptsOffset+sourcePts-basePts;
-            if(pts<0||pts>901000000L)throw new IllegalArgumentException("PTS AVC inválido");
+            if(pts<0||pts>DurationMode.maxPts(durationMode))throw new IllegalArgumentException("PTS AVC inválido");
             if(lastPts>=0&&pts<=lastPts){VIDEO.resync(generation,captureEpoch,permit);return;}
             lastPts=pts;STATS.encoded();
             if(!shareAllowed()){revokeFromWorker("Sessão não autorizada para enfileirar vídeo");return;}
@@ -431,7 +434,7 @@ public final class ProjectionService extends Service {
     private Notification notification(){
         PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,ProjectionService.class).setAction(ACTION_STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,CHANNEL).setContentTitle(viewer==null?"Dot Connect • preparando vídeo":"Dot Connect • vídeo H.264").setContentText(viewer==null?"Pareamento necessário. Encerrar para parar.":"Visualizador pareado: "+viewer.ip+" • Encerrar para parar.").setSmallIcon(android.R.drawable.ic_menu_camera).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open).addAction(new Notification.Action.Builder(null,"Encerrar",stop).build()).build();
+        return new Notification.Builder(this,CHANNEL).setContentTitle(viewer==null?"Dot Connect • preparando vídeo":"Dot Connect • vídeo H.264").setContentText(viewer==null?"Pareamento necessário. Encerrar para parar.":"Visualizador pareado: "+viewer.ip+" • "+DurationMode.label(durationMode)+" • Encerrar para parar.").setSmallIcon(android.R.drawable.ic_menu_camera).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open).addAction(new Notification.Action.Builder(null,"Encerrar",stop).build()).build();
     }
     private void fail(final String stage,final Throwable error){
         // Never include exception text, addresses, tokens, frame data or stack traces.
