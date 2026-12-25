@@ -32,7 +32,11 @@ O proprietário confirmou instalação v0.3, pareamento QR e vários quadros de 
 - O token/QR são ocultados e invalidados ao autenticar, encerrar ou expirar. Dados manuais ficam ocultos por padrão; acesso explícito, sem clipboard automático. Sessão de tela dura no máximo 15 minutos e não há gravação ou controle remoto.
 - Captura com notificação persistente e encerramento por ação do usuário, revogação, bloqueio, remoção da tarefa, perda de conexão/ACK ou timeout. Atalhos encerram a captura antes de abrir. Telas protegidas pelo Android permanecem protegidas; não mostre senhas, OTP, bancos ou dados sensíveis.
 
-## Visualizador PC (piloto)
+## Visualizador PC 0.3.1 (piloto)
+
+Correção independente do APK 0.3.x: a descoberta de redes Windows anterior expirava em 5 segundos. A leitura de adaptadores agora usa JSON UTF-8, timeout de 25 segundos e thread separada da GUI. Uma consulta de rota UDP local sem envio de datagramas preenche provisoriamente o endereço; a detecção confirma Wi-Fi físico ou rede ativa, exclui virtuais conhecidas e permite seleção manual quando ambígua. Não se substitui um endereço digitado pelo usuário nem o IP de uma sessão em andamento. Nenhuma rede é configurada e nenhum pareamento é iniciado automaticamente.
+
+
 
 Python 3.9+ com Tkinter e OpenSSL. O ZIP privado inclui a biblioteca QR offline e a instrução de execução. Se OpenSSL não estiver no PATH, o visualizador tenta o caminho padrão do Git for Windows. Não abra portas no roteador ou firewall público.
 

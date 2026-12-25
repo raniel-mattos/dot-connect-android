@@ -1,8 +1,8 @@
-DOT CONNECT 0.3 — PILOTO PRIVADO
+DOT CONNECT VISUALIZADOR PC 0.3.1 — PILOTO PRIVADO
 
 1. Extraia todo o ZIP no seu PC. Execute ABRIR_VISUALIZADOR.bat ou python viewer.py.
-2. Confira a rede detectada. Clique Gerar QR.
-3. No telefone, instale 0.3 por cima de 0.2 (não desinstale).
+2. Aguarde a rede aparecer automaticamente. A rota local pode aparecer primeiro; o Wi-Fi físico é confirmado em segundo plano. Se houver várias redes, escolha a correta. Clique Gerar QR.
+3. No telefone, mantenha o APK 0.3.x instalado (não desinstale).
 4. Escanear QR do PC > permitir câmera > aponte para seu próprio QR.
 5. Confirme o IP, autorize o Android. Abra uma tela pública de teste.
 6. Encerre no PC ou telefone; teste bloqueio, desconexão e cancelamento.

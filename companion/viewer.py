@@ -1,13 +1,11 @@
 """Private LAN, attended, view-only Dot Connect desktop companion."""
 import base64
-import json
 import os
 import shutil
 import sys
 import re
 import hashlib
 import hmac
-import ipaddress
 import queue
 import secrets
 import socket
@@ -25,47 +23,8 @@ MAX_SESSION = 15 * 60
 PAIR_WINDOW = 5 * 60
 QR_WHEEL="qrcode-8.2-py3-none-any.whl"
 QR_SHA256="16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f"
-NETWORKS = tuple(ipaddress.ip_network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
-
-def private_ip(value):
-    try:
-        ip = ipaddress.IPv4Address(value)
-        return any(ip in network for network in NETWORKS)
-    except ValueError:
-        return False
-
-def normalize_networks(rows):
-    seen=set(); out=[]
-    for label, ip in rows:
-        if private_ip(ip) and ip not in seen:
-            seen.add(ip);out.append((str(label),ip))
-    return out
-
-def detect_networks():
-    rows=[]
-    try:
-        if os.name=="nt":
-            cmd=["powershell.exe","-NoProfile","-NonInteractive","-Command",
-                 "Get-NetIPAddress -AddressFamily IPv4 | Where-Object {$_.AddressState -eq 'Preferred'} | Select-Object InterfaceAlias,IPAddress | ConvertTo-Json -Compress"]
-            raw=subprocess.run(cmd,capture_output=True,text=True,timeout=5,check=True,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)).stdout.strip()
-            records=json.loads(raw) if raw else []
-            if isinstance(records,dict): records=[records]
-            rows=[(x.get("InterfaceAlias","Rede"),x.get("IPAddress","")) for x in records]
-        elif shutil.which("ip"):
-            raw=subprocess.run(["ip","-j","-4","address","show","up"],capture_output=True,text=True,timeout=3,check=True).stdout
-            for interface in json.loads(raw):
-                for addr in interface.get("addr_info",[]):
-                    rows.append((interface.get("ifname","Rede"),addr.get("local","")))
-        else:
-            rows=[("Rede",x[4][0]) for x in socket.getaddrinfo(socket.gethostname(),None,socket.AF_INET)]
-    except (OSError,ValueError,TypeError,subprocess.SubprocessError):
-        pass
-    return normalize_networks(rows)
-
-def default_network(rows):
-    wifi=[row for row in rows if re.search(r"(?i)wifi|wi-fi|wireless|wlan|^wl",row[0])]
-    if len(wifi)==1:return wifi[0]
-    return rows[0] if len(rows)==1 else None
+from network_discovery import (private_ip,normalize_networks,default_network,detect_networks,
+    route_only_ipv4,update_selection,choice_label)
 
 def openssl_executable():
     found=shutil.which("openssl")
@@ -228,17 +187,21 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador privado")
+        self.root.title("Dot Connect — visualizador privado 0.3.1")
         self.root.configure(bg="#121212")
         self.session = None
         self.photo = None
-        self.networks=detect_networks()
-        self.choices={f"{label} — {ip}":ip for label,ip in self.networks}
-        self.ip=ttk.Combobox(root,values=list(self.choices),width=46)
-        choice=default_network(self.networks)
-        if choice:self.ip.set(f"{choice[0]} — {choice[1]}")
+        self.networks=[]
+        self.choices={}
+        self.discovery_queue=queue.Queue()
+        self.discovering=False
+        self.auto_value=""
+        self.pending_network=None
+        self.ip=ttk.Combobox(root,values=[],width=46)
         self.ip.pack(padx=12,pady=8)
-        self.status=tk.Label(root,text="Rede detectada." if choice else "Escolha a rede ou digite o IPv4 privado.",bg="#121212",fg="#e6e6e6")
+        self.network_button=tk.Button(root,text="Atualizar rede",command=self.refresh_networks)
+        self.network_button.pack(pady=2)
+        self.status=tk.Label(root,text="Detectando rede local…",bg="#121212",fg="#e6e6e6")
         self.status.pack()
         self.qr_canvas=tk.Canvas(root,width=450,height=450,bg="#121212",highlightthickness=0)
         self.manual_button=tk.Button(root,text="Mostrar dados manuais",command=self.toggle_manual,state="disabled")
@@ -254,6 +217,51 @@ class Viewer:
         self.last_error=None
         self.root.protocol("WM_DELETE_WINDOW",self.close)
         self.root.after(100,self.refresh)
+        self.refresh_networks()
+
+    def refresh_networks(self):
+        if self.discovering or self.session is not None:return
+        self.discovering=True
+        self.network_button.config(state="disabled")
+        self.status.config(text="Detectando rede local…")
+        def discover():
+            route=None;rows=[]
+            try:
+                route=route_only_ipv4()
+                self.discovery_queue.put(("route",[],route))
+                rows=detect_networks()
+            except (OSError,RuntimeError,ValueError,TypeError):pass
+            finally:self.discovery_queue.put(("done",rows,route))
+        try:threading.Thread(target=discover,daemon=True).start()
+        except RuntimeError:
+            self.discovering=False
+            self.network_button.config(state="normal")
+            self.status.config(text="Descoberta indisponível. Informe o IPv4 privado.")
+
+    def apply_network_discovery(self,kind,rows,route):
+        final=kind=="done"
+        if self.session is not None:
+            # Do not modify the selected address, dropdown, or status during a live session.
+            self.pending_network=(kind,rows,route)
+            if final:self.discovering=False
+            return
+        current=self.ip.get().strip()
+        preserved_ip=self.choices.get(current)
+        networks,selected,auto=update_selection(current,self.auto_value,rows,route,final)
+        choices={choice_label(row):row[1] for row in networks}
+        if selected==current and preserved_ip and current not in choices:
+            choices[current]=preserved_ip
+        self.networks=networks;self.choices=choices
+        self.ip.config(values=list(choices))
+        if self.session is None:
+            self.ip.set(selected);self.auto_value=auto
+            if not final:self.status.config(text="Rota local detectada; verificando Wi-Fi…" if route else "Detectando adaptadores…")
+            elif selected and private_ip(choices.get(selected,selected)):self.status.config(text="Rede detectada. Confira e gere o QR." if rows else "Rota local detectada. Confira e gere o QR.")
+            elif networks:self.status.config(text="Mais de uma rede; selecione a correta.")
+            else:self.status.config(text="Sem rede privada detectada; informe o IPv4 do PC.")
+        if final:
+            self.discovering=False
+            if self.session is None:self.network_button.config(state="normal")
 
     def text(self,value):
         self.pair_info.config(state="normal")
@@ -268,6 +276,7 @@ class Viewer:
             self.status.config(text="IPv4 privado inválido.")
             return
         self.start_button.config(state="disabled")
+        self.network_button.config(state="disabled")
         self.last_error=None;self.qr_ready=False
         self.status.config(text="Preparando certificado temporário…")
         self.session.start()
@@ -314,6 +323,10 @@ class Viewer:
         self.root.destroy()
 
     def refresh(self):
+        while True:
+            try: kind,rows,route=self.discovery_queue.get_nowait()
+            except queue.Empty: break
+            self.apply_network_discovery(kind,rows,route)
         s=self.session
         if s:
             while True:
@@ -332,9 +345,16 @@ class Viewer:
                     self.last_error=detail;self.status.config(text="Falha de conexão: "+detail)
                 elif event=="ended":
                     self.clear()
-                    self.status.config(text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR.")
+                    terminal_text="Falha: "+self.last_error+". Gere outro QR." if self.last_error else "Sessão encerrada. Gere outro QR."
+                    self.status.config(text=terminal_text)
                     self.session=None
                     self.start_button.config(state="normal")
+                    self.network_button.config(state="disabled" if self.discovering else "normal")
+                    if self.pending_network is not None:
+                        pending=self.pending_network;self.pending_network=None
+                        # Apply discovery only to the next session, not to the session that ended.
+                        self.apply_network_discovery(*pending)
+                        self.status.config(text=terminal_text)
             if self.session is s and not s.stop_event.is_set():
                 if s.token and s.pair_deadline:
                     remaining=max(0,int(s.pair_deadline-time.monotonic()))
