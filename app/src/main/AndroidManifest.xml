@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="5" android:versionName="0.3.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="6" android:versionName="0.4.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />

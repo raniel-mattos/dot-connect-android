@@ -1,0 +1,17 @@
+Visualizador v0.4 — dependências originais verificadas
+
+Python CPython 3.12+ x64 regular (Windows); Python 3.14.6 AMD64 foi confirmado no PC de teste.
+PyAV 19.1.0 — BSD, wheel oficial com bibliotecas FFmpeg (licenças upstream):
+https://pypi.org/project/av/19.1.0/
+Arquivo: av-19.1.0-cp312-abi3-win_amd64.whl
+URL: https://files.pythonhosted.org/packages/6b/d0/e684dc38aa450adc3734d3fd757d331728a90cb3e14812199ab874b7ed5d/av-19.1.0-cp312-abi3-win_amd64.whl
+SHA256: 08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7
+Baixe original exclusivamente para subpasta vendor da pasta do visualizador.
+Valide SHA256 (Get-FileHash -Algorithm SHA256) antes de abrir; o viewer também verifica.
+Não instalar no Python global. Nenhum download ocorre durante pareamento.
+
+qrcode 8.2 — BSD, wheel original em vendor:
+https://pypi.org/project/qrcode/8.2/
+SHA256: 16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f
+
+Tkinter do Python e OpenSSL local (PATH ou Git for Windows).

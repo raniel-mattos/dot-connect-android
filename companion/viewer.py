@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from h264_decoder import Decoder, pair, receive_record, _load_av
+
 PORT = 43871
 MAX_FRAME = 1024 * 1024
 MAX_SESSION = 15 * 60
@@ -40,7 +42,7 @@ def openssl_executable():
 def pairing_payload(ip,pin,token):
     if not private_ip(ip) or not re.fullmatch(r"[0-9a-f]{64}",pin or "") or not re.fullmatch(r"[0-9a-f]{64}",token or ""):
         raise ValueError("pareamento inválido")
-    return f"dotconnect:1:{ip}:{pin}:{token}"
+    return f"dotconnect:2:{ip}:{pin}:{token}"
 
 def qr_matrix(payload):
     base=Path(__file__).resolve().parent
@@ -57,40 +59,6 @@ def qr_matrix(payload):
     q.add_data(payload);q.make(fit=True)
     return q.get_matrix()
 
-def receive_exact(sock, count, deadline):
-    chunks = bytearray()
-    while len(chunks) < count:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("timeout")
-        sock.settimeout(min(5, remaining))
-        data = sock.recv(count - len(chunks))
-        if not data:
-            raise EOFError("disconnected")
-        chunks.extend(data)
-    return bytes(chunks)
-
-def valid_frame(data):
-    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[8:16] != b"\x00\x00\x00\rIHDR":
-        return False
-    w, h = struct.unpack(">II", data[16:24])
-    return 1 <= w <= 720 and 1 <= h <= 720
-
-def pair(sock, token, deadline):
-    supplied = receive_exact(sock, 64, deadline)
-    if not hmac.compare_digest(supplied, token.encode("ascii")):
-        raise PermissionError("wrong one-time token")
-    sock.sendall(b"\x01")
-
-def receive_frame(sock, deadline):
-    size = struct.unpack(">I", receive_exact(sock, 4, deadline))[0]
-    if not 1 <= size <= MAX_FRAME:
-        raise ValueError("invalid frame size")
-    data = receive_exact(sock, size, deadline)
-    if not valid_frame(data):
-        raise ValueError("invalid PNG")
-    return data
-
 class Session:
     def __init__(self, ip):
         if not private_ip(ip):
@@ -104,6 +72,7 @@ class Session:
         self.events = queue.Queue()
         self.listener = None
         self.client = None
+        self.raw_client = None
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self.run, daemon=True)
 
@@ -114,22 +83,35 @@ class Session:
         self.stop_event.set()
         self.token = ""
         with self.lock:
-            for sock in (self.client, self.listener):
+            for sock in (self.raw_client, self.client, self.listener):
                 if sock is not None:
                     try:
                         sock.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
-                    sock.close()
-        self.clear()
+                    try:sock.close()
+                    except OSError:pass
+            self.clear()
 
     def clear(self):
         while True:
             try: self.frames.get_nowait()
             except queue.Empty: return
 
+    def publish(self,data):
+        with self.lock:
+            if self.stop_event.is_set():return False
+            self.clear()
+            try:self.frames.put_nowait(data)
+            except queue.Full:return False
+            return True
+
     def run(self):
+        decoder = None
         try:
+            # Verify/import decoder before advertising a pairing session.
+            decoder = Decoder(_load_av())
+            if self.stop_event.is_set():return
             with tempfile.TemporaryDirectory(prefix="dot-connect-tls-") as temp:
                 cert, key = Path(temp)/"cert.pem", Path(temp)/"key.pem"
                 subprocess.run([openssl_executable(), "req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -155,6 +137,7 @@ class Session:
                         with self.lock:
                             if self.stop_event.is_set(): return
                             self.client = raw
+                            self.raw_client = raw
                         listener.close()  # one attempt only; no reconnection
                         if not private_ip(peer[0]):
                             raise PermissionError("private peers only")
@@ -164,22 +147,26 @@ class Session:
                                 if self.stop_event.is_set(): return
                                 self.client = tls
                             tls.do_handshake()
-                            deadline = time.monotonic() + MAX_SESSION
                             pair(tls, self.token, min(self.pair_deadline, time.monotonic()+5))
+                            deadline = time.monotonic() + MAX_SESSION
                             self.token = ""
                             self.events.put(("connected", None))
                             while not self.stop_event.is_set():
-                                data = receive_frame(tls, min(deadline, time.monotonic()+5))
-                                if self.stop_event.is_set(): break
-                                self.clear()
-                                try: self.frames.put_nowait(data)
-                                except queue.Full: pass
+                                kind,pts,payload=receive_record(tls,min(deadline,time.monotonic()+5))
+                                if self.stop_event.is_set():break
+                                data=decoder.process(kind,pts,payload)
+                                # Synchronous decoder/ACK backpressure; display is latest frame only.
+                                if self.stop_event.is_set() or time.monotonic()>=deadline:break
+                                if data is not None and not self.publish(data):break
+                                if self.stop_event.is_set():break
+                                tls.settimeout(max(0.001,min(5,deadline-time.monotonic())))
                                 tls.sendall(b"\x01")
         except Exception as error:
             # Do not display secrets, frame contents, network payloads or exception traces.
             if not self.stop_event.is_set():
                 self.events.put(("error", type(error).__name__))
         finally:
+            if decoder is not None:decoder.clear()
             self.stop()
             self.token = ""
             self.events.put(("ended", None))
@@ -187,7 +174,7 @@ class Session:
 class Viewer:
     def __init__(self, root):
         self.root = root
-        self.root.title("Dot Connect — visualizador privado 0.3.1")
+        self.root.title("Dot Connect — visualizador H.264 0.4")
         self.root.configure(bg="#121212")
         self.session = None
         self.photo = None
@@ -216,7 +203,7 @@ class Viewer:
         self.qr_ready=False
         self.last_error=None
         self.root.protocol("WM_DELETE_WINDOW",self.close)
-        self.root.after(100,self.refresh)
+        self.root.after(30,self.refresh)
         self.refresh_networks()
 
     def refresh_networks(self):
@@ -355,20 +342,24 @@ class Viewer:
                         # Apply discovery only to the next session, not to the session that ended.
                         self.apply_network_discovery(*pending)
                         self.status.config(text=terminal_text)
+            if self.session is s and s.stop_event.is_set():self.clear()
             if self.session is s and not s.stop_event.is_set():
                 if s.token and s.pair_deadline:
                     remaining=max(0,int(s.pair_deadline-time.monotonic()))
                     self.status.config(text=f"{'Escaneie no telefone' if self.qr_ready else 'QR indisponível; dados manuais'} • {remaining//60:02d}:{remaining%60:02d}")
                     if remaining<=0:self.stop()
-                elif not s.token:self.clear_pairing()
+                elif not s.token and (self.manual_visible or self.qr_ready):self.clear_pairing()
                 try:
                     data=s.frames.get_nowait()
-                    self.photo=tk.PhotoImage(data=base64.b64encode(data),format="png")
-                    self.image.config(image=self.photo)
+                    photo=tk.PhotoImage(data=data,format="PPM")
+                    if s.stop_event.is_set():self.clear()
+                    else:
+                        self.photo=photo
+                        self.image.config(image=self.photo)
                 except queue.Empty: pass
                 except tk.TclError:
                     self.stop()
-        self.root.after(100,self.refresh)
+        self.root.after(30,self.refresh)
 
 if __name__ == "__main__":
     import tkinter as tk

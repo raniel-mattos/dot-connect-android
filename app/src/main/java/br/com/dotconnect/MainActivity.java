@@ -17,22 +17,20 @@ import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Consent-based local or private-network viewing. No remote-control permission. */
+/** Consent-based hardware AVC private-network viewing. No remote-control permission. */
 public final class MainActivity extends Activity {
     private static final int CAPTURE_REQUEST = 103, NOTIFY_REQUEST = 104, SCAN_REQUEST = 105;
     private static final int BG = Color.rgb(21,23,25), FG = Color.rgb(242,245,243), MUTED = Color.rgb(180,190,192), GREEN = Color.rgb(187,224,199);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status;
-    private Button start, remote, manual, stop, preview;
+    private Button remote, manual, stop;
     private String remoteIp, remotePin, remoteToken;
-    private ImageView previewImage; private android.graphics.Bitmap previewBitmap;
-    private boolean consentPending = false, scannerPending=false, previewVisible = false, transitionPending=false, visible=false;
+    private boolean consentPending = false, scannerPending=false, transitionPending=false, visible=false;
     private final Runnable refresh = new Runnable() { public void run() { updateStatus(); handler.postDelayed(this,500); }};
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,16 +40,14 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.setBackgroundColor(BG);
         LinearLayout content=new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24),dp(24),dp(24),dp(28));
         scroll.addView(content); setContentView(scroll);
-        addText(content,"Dot Connect",32,FG); addText(content,"v0.3.2 • Compartilhamento de tela",14,MUTED);
-        addText(content,"Sessão de tela",22,GREEN);
+        addText(content,"Dot Connect",32,FG); addText(content,"v0.4.0 • Vídeo H.264",14,MUTED);
+        addText(content,"Sessão de vídeo",22,GREEN);
         status=addText(content,"Nenhuma sessão ativa.",17,FG);
         addText(content,"Aceite cada sessão no Android. Não mostre senhas nem dados sensíveis. Limite: 15 min.",15,MUTED);
-        start=button(content,"Iniciar sessão local",new View.OnClickListener(){public void onClick(View v){requestSession(false);}});
-        remote=button(content,"Escanear QR do PC",new View.OnClickListener(){public void onClick(View v){startScanner();}});
+        remote=button(content,"Escanear QR do PC v0.4",new View.OnClickListener(){public void onClick(View v){startScanner();}});
         manual=button(content,"Pareamento manual",new View.OnClickListener(){public void onClick(View v){pairViewer();}});
-        stop=button(content,"Encerrar sessão",new View.OnClickListener(){public void onClick(View v){stopCapture(); hidePreview(); updateStatus();}});
-        preview=button(content,"Ver último quadro em memória",new View.OnClickListener(){public void onClick(View v){if(previewVisible){hidePreview();}else{previewVisible=true;updateStatus();}}});
-        previewImage=new ImageView(this); previewImage.setAdjustViewBounds(true); previewImage.setVisibility(View.GONE); content.addView(previewImage,new LinearLayout.LayoutParams(-1,dp(260)));
+        stop=button(content,"Encerrar sessão",new View.OnClickListener(){public void onClick(View v){stopCapture(); updateStatus();}});
+        addText(content,"Vídeo H.264 vai diretamente ao visualizador v0.4; não há prévia local.",13,MUTED);
         addText(content,"Suporte externo",19,GREEN);
         button(content,"QuickSupport",new View.OnClickListener(){public void onClick(View v){confirmProvider("TeamViewer QuickSupport","com.teamviewer.quicksupport.market","com.android.vending","https://play.google.com/store/apps/details?id=com.teamviewer.quicksupport.market");}});
         button(content,"RustDesk",new View.OnClickListener(){public void onClick(View v){confirmProvider("RustDesk","com.carriez.flutter_hbb","org.fdroid.fdroid","https://rustdesk.com/docs/en/client/android/");}});
@@ -62,7 +58,7 @@ public final class MainActivity extends Activity {
         updateStatus();
     }
     @Override protected void onResume(){super.onResume();visible=true;handler.removeCallbacks(refresh);handler.post(refresh);}
-    @Override protected void onPause(){visible=false;handler.removeCallbacks(refresh);hidePreview();super.onPause();}
+    @Override protected void onPause(){visible=false;handler.removeCallbacks(refresh);super.onPause();}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView addText(LinearLayout l,String s,int sp,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setPadding(0,dp(10),0,dp(8));l.addView(t,new LinearLayout.LayoutParams(-1,-2));return t;}
     private Button button(LinearLayout l,String s,View.OnClickListener click){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setOnClickListener(click);b.setMinHeight(dp(48));l.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;}
@@ -102,7 +98,7 @@ public final class MainActivity extends Activity {
     private void requestSession(boolean sharing){
         if(!CameraSafety.clear()){clearPair();toast("Câmera não liberada. Compartilhamento bloqueado.");return;}
         if(consentPending || scannerPending || transitionPending || ProjectionService.isRunning())return;
-        if(!sharing)clearPair();
+        if(!sharing||remoteIp==null){clearPair();toast("Pareie o visualizador v0.4 primeiro.");return;}
         if(((KeyguardManager)getSystemService(KEYGUARD_SERVICE)).isDeviceLocked()){clearPair();toast("Desbloqueie o aparelho antes de iniciar.");return;}
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){clearPair();requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFY_REQUEST);return;}
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -120,14 +116,12 @@ public final class MainActivity extends Activity {
             if(result==RESULT_OK&&data!=null){try{confirmScanned(PairingCode.parse(data.getStringExtra(ScannerActivity.EXTRA_PAYLOAD)));}catch(IllegalArgumentException e){toast("QR inválido.");}}
             return;
         }
-        if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
+        if(request!=CAPTURE_REQUEST)return;if(!consentPending){clearPair();return;}consentPending=false;if(result==RESULT_OK&&data!=null&&remoteIp!=null){Intent i=new Intent(this,ProjectionService.class).setAction(ProjectionService.ACTION_START);i.putExtra(ProjectionService.EXTRA_CODE,result);i.putExtra(ProjectionService.EXTRA_DATA,data);if(remoteIp!=null){i.putExtra(ProjectionService.EXTRA_IP,remoteIp);i.putExtra(ProjectionService.EXTRA_PIN,remotePin);i.putExtra(ProjectionService.EXTRA_TOKEN,remoteToken);}if(!ProjectionService.prepareStart()){clearPair();updateStatus();return;}try{startForegroundService(i);}catch(RuntimeException ex){ProjectionService.cancelBeforeDispatch();toast("Não foi possível iniciar a captura. Solicite uma nova autorização.");}}else toast("Autorização cancelada. Nenhuma captura foi iniciada.");clearPair();updateStatus();}
     private void updateStatus(){
         SessionGate.State state=ProjectionService.state();boolean active=state==SessionGate.State.ACTIVE;boolean idle=state==SessionGate.State.IDLE;boolean canStart=idle&&CameraSafety.clear();
         status.setText(!CameraSafety.clear()&&!scannerPending?"Câmera não liberada. Feche o aplicativo.":state==SessionGate.State.STARTING?"Iniciando sessão…":state==SessionGate.State.STOPPING?(ProjectionService.lastStopReason().startsWith("Encerramento")?ProjectionService.lastStopReason():"Encerrando sessão…"):active?(ProjectionService.isRemoteConnected()?"● Compartilhando com PC":ProjectionService.isRemoteRequested()?"● Conectando ao PC":"● Captura local ativa"):(consentPending?"Aguardando sua autorização no Android.":"Nenhuma sessão ativa."));
-        start.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(active&&!transitionPending);preview.setEnabled(active&&!transitionPending);
-        if(!active)hidePreview();else if(previewVisible){android.graphics.Bitmap frame=ProjectionService.copyPreview();if(frame!=null){if(previewBitmap!=null){previewImage.setImageDrawable(null);previewBitmap.recycle();}previewBitmap=frame;previewImage.setImageBitmap(frame);previewImage.setVisibility(View.VISIBLE);}preview.setText("Ocultar quadro");}
+        remote.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);manual.setEnabled(canStart&&!consentPending&&!scannerPending&&!transitionPending);stop.setEnabled(ProjectionService.canStop()&&!transitionPending);
     }
-    private void hidePreview(){previewVisible=false;if(previewImage!=null){previewImage.setImageDrawable(null);previewImage.setVisibility(View.GONE);}if(previewBitmap!=null){previewBitmap.recycle();previewBitmap=null;}if(preview!=null)preview.setText("Ver último quadro em memória");}
     private void confirmProvider(final String label,final String packageId,final String expectedInstaller,final String officialUrl){
         if(!canOpenShortcut())return;
         new android.app.AlertDialog.Builder(this).setTitle("Abrir "+label+"?")
@@ -140,12 +134,12 @@ public final class MainActivity extends Activity {
         return visible&&!isFinishing()&&!isDestroyed();
     }
     private void stopCapture(){
-        if(ProjectionService.state()==SessionGate.State.ACTIVE)ProjectionService.requestStop();
+        if(ProjectionService.canStop())ProjectionService.requestStop();
     }
     /** One common gate for all app and browser destinations; timeout fails closed. */
     private void afterCaptureStopped(final Runnable action){
         if(!canOpenShortcut())return;
-        transitionPending=true;stopCapture();hidePreview();updateStatus();
+        transitionPending=true;stopCapture();updateStatus();
         final long started=android.os.SystemClock.elapsedRealtime();
         handler.post(new Runnable(){public void run(){
             if(!visible||isFinishing()||isDestroyed()){transitionPending=false;return;}
@@ -186,7 +180,7 @@ public final class MainActivity extends Activity {
         afterCaptureStopped(new Runnable(){public void run(){try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));}catch(ActivityNotFoundException ex){toast("Nenhum navegador disponível.");}}});
     }
     private void showDiagnostics(){
-        String info="Última sessão neste processo: "+ProjectionService.lastStopReason();
+        String info="Última sessão neste processo: "+ProjectionService.lastStopReason()+"\n\n"+ProjectionService.streamStats();
         if(Build.VERSION.SDK_INT>=30){
             try{
                 android.app.ActivityManager manager=getSystemService(android.app.ActivityManager.class);

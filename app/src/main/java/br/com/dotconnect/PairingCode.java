@@ -20,7 +20,7 @@ final class PairingCode {
     static PairingCode parse(String payload){
         if(payload==null||payload.length()>160)throw new IllegalArgumentException("QR inválido");
         String[] parts=payload.split(":",-1);
-        if(parts.length!=5||!"dotconnect".equals(parts[0])||!"1".equals(parts[1]))
+        if(parts.length!=5||!"dotconnect".equals(parts[0])||!"2".equals(parts[1]))
             throw new IllegalArgumentException("QR inválido");
         return manual(parts[2],parts[3],parts[4]);
     }

@@ -10,14 +10,14 @@ public final class PairingCodeTest {
     static String repeat(String s){StringBuilder b=new StringBuilder();for(int i=0;i<64;i++)b.append(s);return b.toString();}
     static void reject(String s){try{PairingCode.parse(s);throw new AssertionError("accepted malformed QR");}catch(IllegalArgumentException expected){}}
     public static void main(String[] args)throws Exception{
-        String pin=repeat("a"),token=repeat("b"),prefix="dotconnect:1:";
+        String pin=repeat("a"),token=repeat("b"),prefix="dotconnect:2:";
         PairingCode code=PairingCode.parse(prefix+"192.168.1.236:"+pin+":"+token);
         check(code.ip.equals("192.168.1.236")&&code.pin.equals(pin)&&code.token.equals(token));
         check(PairingCode.manual("10.0.0.1",repeat("A"),token).pin.equals(pin));
         for(String ip:new String[]{"8.8.8.8","127.0.0.1","example.com","192.168.001.2","172.32.1.1","192.168.1.256","192.168.1.2%20","192.168.1.2/path","::1"})reject(prefix+ip+":"+pin+":"+token);
         reject("https://"+prefix+"192.168.1.1:"+pin+":"+token);reject(prefix+"192.168.1.1:"+pin+":"+token+":extra");
         reject(prefix+"192.168.1.1:"+pin+":"+repeat("B"));reject(prefix+"192.168.1.1:"+pin.substring(1)+":"+token);
-        reject("dotconnect:2:192.168.1.1:"+pin+":"+token);reject(null);
+        reject("dotconnect:1:192.168.1.1:"+pin+":"+token);reject(null);
         ScanGate gate=new ScanGate();check(!gate.eligible(true));gate.resume();check(!gate.eligible(true));gate.surfaceReady();check(!gate.eligible(false));check(gate.eligible(true));
         gate.pause();check(!gate.eligible(true));gate.resume();check(gate.eligible(true));gate.surfaceGone();check(!gate.eligible(true));gate.surfaceReady();gate.finish();check(!gate.eligible(true));
         check(CameraSafety.clear());check(CameraSafety.acquire());check(!CameraSafety.clear());check(!CameraSafety.acquire());

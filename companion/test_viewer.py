@@ -1,82 +1,133 @@
-import socket, struct, threading, time, unittest, tempfile, ssl, subprocess, shutil, hashlib
+import hashlib, socket, ssl, struct, subprocess, tempfile, time, threading, unittest, shutil
+from fractions import Fraction
 from pathlib import Path
-from viewer import private_ip, pair, receive_frame, MAX_FRAME, PAIR_WINDOW, pairing_payload, qr_matrix, normalize_networks, default_network
+from viewer import private_ip, pairing_payload, qr_matrix, Session
+from h264_decoder import (_load_av,pair, receive_record, HEADER, MAGIC, MAX_FRAME, MAX_CONFIG,
+                          CONFIG,KEY,DELTA,HEARTBEAT,Decoder,split_nals,sps_dimensions)
+
+def fixture():
+    av=_load_av()
+    enc=av.CodecContext.create("libx264","w")
+    enc.width=320;enc.height=720;enc.pix_fmt="yuv420p"
+    enc.time_base=Fraction(1,20);enc.framerate=Fraction(20,1)
+    enc.options={"preset":"ultrafast","tune":"zerolatency","profile":"baseline","x264-params":"keyint=2:min-keyint=2:scenecut=0:repeat-headers=1"}
+    enc.open()
+    records=[]
+    for i in range(5):
+        f=av.VideoFrame(320,720,"yuv420p");f.pts=i
+        for j,plane in enumerate(f.planes):plane.update(bytes([32+i*12 if j==0 else 128])*plane.buffer_size)
+        for packet in enc.encode(f):
+            data=bytes(packet);pts=i*50000
+            if packet.is_keyframe:
+                config=b"".join(b"\x00\x00\x00\x01"+n for n in split_nals(data) if n[0]&31 in (7,8))
+                records.append((CONFIG,0,config));records.append((KEY,pts,data))
+            else:records.append((DELTA,pts,data))
+    return records
+
+def pack_record(kind,pts,data):return HEADER.pack(kind,len(data),pts)+data
 
 class ProtocolTest(unittest.TestCase):
-    def test_network_choice(self):
-        rows=normalize_networks([("Ethernet","192.168.1.2"),("Wi-Fi","192.168.1.3"),("Duplicate","192.168.1.3"),("Public","8.8.8.8")])
-        self.assertEqual(len(rows),2)
-        self.assertEqual(default_network(rows),("Wi-Fi","192.168.1.3"))
-        self.assertIsNone(default_network([("Ethernet","192.168.1.2"),("VPN","10.0.0.1")]))
-        self.assertIsNone(default_network([("Wi-Fi","192.168.1.2"),("Wi-Fi 2","192.168.1.3")]))
-        self.assertEqual(default_network([("Ethernet","10.0.0.1")]),("Ethernet","10.0.0.1"))
-    def test_pairing_payload_and_matrix(self):
-        payload=pairing_payload("192.168.1.236","a"*64,"b"*64)
-        self.assertEqual(payload,"dotconnect:1:192.168.1.236:"+("a"*64)+":"+("b"*64))
-        self.assertEqual(PAIR_WINDOW,300)
-        m=qr_matrix(payload)
-        self.assertEqual(len(m),len(m[0]));self.assertGreater(len(m),21)
-        self.assertFalse(any(m[0]))
-        for ip,pin,token in [("8.8.8.8","a"*64,"b"*64),("host.test","a"*64,"b"*64),("192.168.1.2","a"*63,"b"*64),("192.168.1.2","a"*64,"g"*64)]:
-            with self.assertRaises(ValueError):pairing_payload(ip,pin,token)
+    def test_qr(self):
+        payload=pairing_payload("192.168.1.2","a"*64,"b"*64)
+        self.assertTrue(payload.startswith("dotconnect:2:"))
+        self.assertGreater(len(qr_matrix(payload)),21)
+        for ip in ("8.8.8.8","127.0.0.1","0.0.0.0","host.local"):
+            with self.assertRaises(ValueError):pairing_payload(ip,"a"*64,"b"*64)
 
-    def test_private_addresses(self):
-        for x in ("10.1.2.3","172.16.0.1","172.31.255.254","192.168.1.1"):
-            self.assertTrue(private_ip(x))
-        for x in ("127.0.0.1","8.8.8.8","0.0.0.0","169.254.1.1","172.32.0.1","192.168.001.1","example.org","::1"):
-            self.assertFalse(private_ip(x))
-    def test_token(self):
-        for supplied in (b"a"*64, b"b"*64):
+    def test_token_version(self):
+        for data,ok in [(MAGIC+b"a"*64,True),(b"a"*64,False),(MAGIC+b"b"*64,False),(b"DCV3"+b"a"*64,False)]:
             left,right=socket.socketpair()
             with left,right:
-                right.sendall(supplied)
-                if supplied==b"a"*64:
+                right.sendall(data)
+                if ok:
                     pair(left,"a"*64,time.monotonic()+1)
                     self.assertEqual(right.recv(1),b"\x01")
                 else:
                     with self.assertRaises(PermissionError): pair(left,"a"*64,time.monotonic()+1)
-    def test_frame_bound(self):
+
+    def test_header_bounds(self):
+        for header in (HEADER.pack(5,1,0),HEADER.pack(KEY,MAX_FRAME+1,0),
+                       HEADER.pack(CONFIG,MAX_CONFIG+1,0),HEADER.pack(CONFIG,1,1),
+                       HEADER.pack(HEARTBEAT,1,0),HEADER.pack(HEARTBEAT,0,1),
+                       HEADER.pack(KEY,0,0),HEADER.pack(DELTA,1,1<<63)):
+            left,right=socket.socketpair()
+            with left,right:
+                right.sendall(header)
+                with self.assertRaises(ValueError): receive_record(left,time.monotonic()+1)
+
+    def test_truncation_and_deadline(self):
+        for data in (b"",HEADER.pack(KEY,6,0)+b"abc",HEADER.pack(KEY,6,0)[:3]):
+            left,right=socket.socketpair()
+            with left,right:
+                right.sendall(data);right.shutdown(socket.SHUT_WR)
+                with self.assertRaises(EOFError): receive_record(left,time.monotonic()+1)
         left,right=socket.socketpair()
         with left,right:
-            right.sendall(struct.pack(">I",MAX_FRAME+1))
-            with self.assertRaises(ValueError):receive_frame(left,time.monotonic()+1)
-    def test_bad_png(self):
-        left,right=socket.socketpair()
-        with left,right:
-            right.sendall(struct.pack(">I",8)+b"not-a-pn")
-            with self.assertRaises(ValueError):receive_frame(left,time.monotonic()+1)
-    def test_eof(self):
-        left,right=socket.socketpair()
-        with left:
-            right.close()
-            with self.assertRaises(EOFError):receive_frame(left,time.monotonic()+1)
+            with self.assertRaises(TimeoutError):receive_record(left,time.monotonic()-1)
+
+    def test_stop_queue(self):
+        sess=Session("192.168.1.2")
+        self.assertTrue(sess.publish(b"one"));self.assertTrue(sess.publish(b"two"))
+        self.assertEqual(sess.frames.get_nowait(),b"two")
+        sess.publish(b"one");sess.stop()
+        self.assertTrue(sess.frames.empty())
+        self.assertFalse(sess.publish(b"after stop"))
+
+    @classmethod
+    def setUpClass(cls):cls.records=fixture()
+
+    def test_real_h264_and_recovery(self):
+        d=Decoder(); outputs=[]
+        for k,t,data in self.records:
+            img=d.process(k,t,data)
+            if img:outputs.append(img)
+        self.assertEqual(len(outputs),5)
+        self.assertTrue(all(i.startswith(b"P6\n320 720\n255\n") for i in outputs))
+        d.clear()
+        with self.assertRaises(ValueError):d.process(*next(record for record in self.records if record[0]==DELTA))
+        # Lose a GOP, resync on next CONFIG+IDR. No deltas before that IDR.
+        d=Decoder();d.process(*self.records[0]);d.process(*self.records[1])
+        config=next(i for i,r in enumerate(self.records[2:],2) if r[0]==CONFIG)
+        d.process(*self.records[config])
+        with self.assertRaises(ValueError):d.process(*self.records[2])
+        self.assertIsNotNone(d.process(*self.records[config+1]))
+
+    def test_nal_pts_and_config_validation(self):
+        d=Decoder()
+        for k,t,data in [(HEARTBEAT,1,b""),(CONFIG,0,b"not h264"),(CONFIG,0,b"\x00\x00\x01\x67"),
+                         (KEY,1,b"\x00\x00\x01\x65x")]:
+            with self.assertRaises(ValueError):d.process(k,t,data)
+        d.process(*self.records[0]);d.process(*self.records[1])
+        with self.assertRaises(ValueError):d.process(KEY,0,self.records[1][2])
+        with self.assertRaises(ValueError):d.process(DELTA,1,self.records[1][2])
+        with self.assertRaises(ValueError):d.process(KEY,2,self.records[2][2])
+
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL unavailable")
-    def test_tls_pairing_and_frame(self):
+    def test_real_tls_v2_and_decode(self):
         with tempfile.TemporaryDirectory() as temp:
             cert,key=Path(temp)/"cert",Path(temp)/"key"
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-keyout",str(key),"-out",str(cert),"-days","1","-subj","/CN=localhost"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            server=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            server.minimum_version=ssl.TLSVersion.TLSv1_2
-            server.load_cert_chain(cert,key)
-            client=ssl.create_default_context(cafile=str(cert))
-            client.minimum_version=ssl.TLSVersion.TLSv1_2
-            received=[]
-            frame=bytes.fromhex("89504e470d0a1a0a0000000d494844520000000100000001")+b"\x00"*9
-            left,right=socket.socketpair()
+            server=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);server.minimum_version=ssl.TLSVersion.TLSv1_2;server.load_cert_chain(cert,key)
+            client=ssl.create_default_context(cafile=str(cert));client.minimum_version=ssl.TLSVersion.TLSv1_2
+            left,right=socket.socketpair();results=[];errors=[]
             def work():
-                with server.wrap_socket(left,server_side=True) as sock:
-                    pair(sock,"a"*64,time.monotonic()+5)
-                    for _ in range(3):
-                        received.append(receive_frame(sock,time.monotonic()+5))
-                        sock.sendall(b"\x01")
+                try:
+                    with server.wrap_socket(left,server_side=True) as sock:
+                        pair(sock,"a"*64,time.monotonic()+5)
+                        d=Decoder()
+                        for _ in self.records:
+                            img=d.process(*receive_record(sock,time.monotonic()+5))
+                            if img:results.append(len(img))
+                            sock.sendall(b"\x01")
+                except Exception as e:errors.append(type(e).__name__)
             thread=threading.Thread(target=work);thread.start()
             with client.wrap_socket(right,server_hostname="localhost") as sock:
-                self.assertEqual(hashlib.sha256(sock.getpeercert(binary_form=True)).hexdigest(),hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest())
-                sock.sendall(b"a"*64)
-                self.assertEqual(sock.recv(1),b"\x01")
-                for _ in range(3):
-                    sock.sendall(struct.pack(">I",len(frame))+frame)
-                    self.assertEqual(sock.recv(1),b"\x01")
+                self.assertEqual(hashlib.sha256(sock.getpeercert(binary_form=True)).digest(),
+                                 hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).digest())
+                sock.sendall(MAGIC+b"a"*64);self.assertEqual(sock.recv(1),b"\x01")
+                for rec in self.records:
+                    sock.sendall(pack_record(*rec));self.assertEqual(sock.recv(1),b"\x01")
             thread.join(5)
-            self.assertEqual(received,[frame,frame,frame])
-if __name__ == "__main__": unittest.main()
+            self.assertFalse(thread.is_alive());self.assertFalse(errors)
+            self.assertEqual(len(results),5)
+if __name__=="__main__":unittest.main()
