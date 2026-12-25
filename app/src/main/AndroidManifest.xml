@@ -1,8 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="1" android:versionName="0.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.dotconnect" android:versionCode="2" android:versionName="0.2.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
+        <package android:name="com.google.android.gm" />
+        <package android:name="ch.protonmail.android" />
+        <package android:name="com.openai.chatgpt" />
         <package android:name="com.teamviewer.quicksupport.market" />
         <package android:name="com.carriez.flutter_hbb" />
     </queries>

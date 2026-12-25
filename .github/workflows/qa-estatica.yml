@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   manifesto-e-qa:
-    name: Manifesto e QA de fontes
+    name: Manifesto e protocolo do visualizador
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -17,3 +17,11 @@ jobs:
           persist-credentials: false
       - name: Validar permissões e estrutura
         run: python3 qa/check_static.py
+      - name: Testar protocolo em sockets locais
+        run: python3 -m unittest discover -s companion -v
+      - name: Testar transições e concorrência do gate Java
+        run: |
+          mkdir -p /tmp/dot-gate-test
+          javac -d /tmp/dot-gate-test app/src/main/java/br/com/dotconnect/SessionGate.java app/src/main/java/br/com/dotconnect/FrameSlot.java qa/java/br/com/dotconnect/SessionGateTest.java qa/java/br/com/dotconnect/FrameSlotTest.java
+          java -cp /tmp/dot-gate-test br.com.dotconnect.SessionGateTest
+          java -cp /tmp/dot-gate-test br.com.dotconnect.FrameSlotTest
