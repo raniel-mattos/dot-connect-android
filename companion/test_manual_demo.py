@@ -5,7 +5,7 @@ import ssl
 import time
 import unittest
 from unittest.mock import patch
-from manual_demo import ManualDemo,request_frame,receive_exact
+from manual_demo import ManualDemo,request_frame,receive_exact,authorize_peer
 
 class ManualDemoTests(unittest.TestCase):
     def test_protocol(self):
@@ -74,3 +74,15 @@ class ManualDemoTests(unittest.TestCase):
                 self.assertFalse(demo.thread.is_alive())
             finally:
                 demo.stop();demo.thread.join(3)
+
+    def test_deadline_and_wrong_token(self):
+        token=b"x"*32
+        self.assertTrue(authorize_peer(b"DCM1"+token,token,10,9))
+        self.assertFalse(authorize_peer(b"DCM1"+token,token,10,10))
+        self.assertFalse(authorize_peer(b"DCM1"+b"y"*32,token,10,1))
+        self.assertFalse(authorize_peer(b"DCM1",b"",10,1))
+        class SlowPeer:
+            def settimeout(self,value):self.timeout=value
+            def recv(self,count):return b"x"
+        ticks=iter((0,3,6,9,12))
+        with self.assertRaises(TimeoutError):receive_exact(SlowPeer(),4,10,lambda:next(ticks))
